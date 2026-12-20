@@ -1,0 +1,24 @@
+[project]
+name = "ytauto"
+version = "0.2.0"
+description = "Tự động upload video lên YouTube: Studio (Playwright) hoặc YouTube Data API v3"
+requires-python = ">=3.10"
+dependencies = [
+  "pydantic>=2.5",
+  "pyyaml>=6",
+  "typer>=0.12",
+  "rich>=13",
+  "tzdata; platform_system == 'Windows'",
+]
+[project.optional-dependencies]
+studio = ["playwright>=1.45"]
+api    = ["google-api-python-client>=2.120", "google-auth-oauthlib>=1.2"]
+all    = ["ytauto[studio,api]"]
+dev    = ["pytest>=8"]
+[project.scripts]
+ytauto = "ytauto.cli:app"
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[tool.setuptools.packages.find]
+include = ["ytauto*"]

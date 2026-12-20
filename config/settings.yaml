@@ -1,0 +1,32 @@
+# ===== Cấu hình chung ytauto =====
+timezone: Asia/Ho_Chi_Minh        # trùng múi giờ cài trong tài khoản YouTube
+db_path: data/ytauto.db
+cache_dir: cache                  # nơi tải tạm video từ Drive API
+logs_dir: logs
+
+browser:                          # dùng cho uploader: studio
+  mode: persistent                # persistent = profile riêng (đăng nhập 1 lần bằng `ytauto login`)
+                                  # cdp        = gắn vào Cốc Cốc/Chrome đang mở với --remote-debugging-port=9222
+  user_data_dir: browser-profile
+  channel: chrome                 # chrome | msedge | null (Chromium của Playwright)
+  executable_path: null           # Cốc Cốc: "C:/Program Files/CocCoc/Browser/Application/browser.exe"
+  cdp_url: http://127.0.0.1:9222
+  headless: false
+  slow_mo_ms: 120
+
+google:                           # dùng cho uploader: api và nguồn gdrive
+  client_secret: secrets/client_secret.json
+  tokens_dir: secrets/tokens
+  daily_quota: 10000
+
+run:
+  gap_sec: 30                     # nghỉ giữa 2 video (+0–30s ngẫu nhiên)
+  max_per_run: 10
+  max_retries: 2
+  scan_every_min: 30              # daemon
+  run_every_min: 20               # daemon
+  min_lead_minutes: 30
+
+telegram:                         # tùy chọn: báo kết quả
+  bot_token: ""
+  chat_id: ""

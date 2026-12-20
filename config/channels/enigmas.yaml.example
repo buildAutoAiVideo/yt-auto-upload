@@ -1,0 +1,34 @@
+# Đổi tên file thành <ten_kenh>.yaml để kích hoạt. Mỗi kênh 1 file.
+channel_name: Enigmas de Hispania     # → {channel}
+uploader: studio                      # studio (Playwright) | api (YouTube Data API v3)
+studio_channel_id: UCxxxxxxxxxxxxxxxxxxxxxx   # Studio tự chuyển sang kênh này (lấy ở studio.youtube.com/channel/<ID>)
+
+source:
+  type: local                         # local (kể cả G:\ của Google Drive for desktop) | gdrive (Drive API)
+  root: "G:/My Drive/Enigmas de Hispania"
+  # type: gdrive
+  # folder: https://drive.google.com/drive/folders/1AbCdEf...
+
+mapping:                              # [kênh]/[mỗi video 1 thư mục]/...
+  video: "5_final_edit/*.mp4|*.mov|*.mkv|*.webm"
+  thumb: "6_thumbnail/*.jpg|*.jpeg|*.png|*.webp"
+  title: "6_thumbnail/tieu_de.txt"    # dòng đầu tiên
+  desc:  "2_story_script/mo_ta*.txt|description*.txt"
+  meta:  "project.json"               # {meta.xxx}; "episode" ép số tập; "publishAt" ép giờ đăng
+
+title_template: "{channel} | {title} | {part} {n}"
+part_label: "Capítulo"
+description_template: "{description}"
+next_episode: 1                       # chỉ dùng lần đầu; sau đó: ytauto set-episode <kênh> <n>
+
+schedule:
+  start: 2026-12-21
+  slots: ["19:00"]                    # nhiều khung: ["12:00", "19:00"]
+  per_day: 1
+
+daily_limit: 3                        # tối đa video upload/ngày cho kênh
+made_for_kids: false
+category_id: "27"                     # 27 Education, 22 People & Blogs, 24 Entertainment
+tags: [historia, misterio, españa]
+playlist_id: null                     # chỉ uploader=api
+enabled: true

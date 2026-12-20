@@ -1,0 +1,17 @@
+# Kênh dùng layout batch (phương án Mũm mĩm Audio): [kênh]/Batch_xxx/metadata.json
+channel_name: Mũm mĩm Audio
+layout: batch
+uploader: api                       # api: có resumable, xác minh lịch, đối soát đầy đủ
+source:
+  type: gdrive                      # hoặc local: root: "G:/My Drive/MumMimAudio"
+  folder: https://drive.google.com/drive/folders/YOUR_FOLDER_ID
+batch:
+  metadata_file: metadata.json
+  require_publish_at: true          # mỗi video phải có publish_at (+07:00)
+  require_made_for_kids: true       # bắt buộc khai, KHÔNG mặc định
+  thumb_max_mb: 2
+title_template: "{title}"           # tiêu đề lấy nguyên từ metadata.json; có thể thêm "{title} | {channel}"
+description_template: "{description}"
+daily_limit: 3
+category_id: "22"                   # mặc định nếu video không khai category_id
+enabled: true
