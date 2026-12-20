@@ -1,6 +1,6 @@
 """Nguồn Google Drive qua Drive API v3 (scope drive.readonly). Video được tải về cache trước khi upload."""
 from __future__ import annotations
-import io, re
+import io, re, threading
 from pathlib import Path
 from datetime import datetime
 from .base import Entry, SourceAdapter
@@ -8,6 +8,8 @@ from ..google_auth import get_credentials
 
 FOLDER = "application/vnd.google-apps.folder"
 SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+_TEXT_CACHE: dict[tuple[str, float], str] = {}      # (fileId, modifiedTime) → nội dung, dùng lại giữa các lần quét
+_LS_CACHE: dict[str, tuple[float, list]] = {}       # folderId → (thời điểm, danh sách); hết hạn sau 60s
 
 def parse_folder_id(link: str) -> str:
     m = re.search(r"folders/([\w-]{10,})", link) or re.search(r"[?&]id=([\w-]{10,})", link)
@@ -23,22 +25,30 @@ class DriveSource(SourceAdapter):
     def __init__(self, folder: str | None, cfg):
         if not folder:
             raise ValueError("source.folder chưa cấu hình")
-        from googleapiclient.discovery import build
         self.cfg = cfg
         self.root_id = parse_folder_id(folder)
-        creds = get_credentials(cfg, "_drive", SCOPES)
-        self.svc = build("drive", "v3", credentials=creds, cache_discovery=False)
+        self._creds = get_credentials(cfg, "_drive", SCOPES)
+        self._local = threading.local()
         self.cache = cfg.path(cfg.settings.cache_dir) / "gdrive"
         self.cache.mkdir(parents=True, exist_ok=True)
-        self._ls: dict[str, list[Entry]] = {}
+
+    @property
+    def svc(self):
+        """Mỗi thread một client riêng (httplib2 không an toàn khi dùng chung giữa các thread)."""
+        if not hasattr(self._local, "svc"):
+            from googleapiclient.discovery import build
+            self._local.svc = build("drive", "v3", credentials=self._creds, cache_discovery=False)
+        return self._local.svc
 
     def root(self) -> Entry:
         m = self.svc.files().get(fileId=self.root_id, fields="id,name", supportsAllDrives=True).execute()
         return Entry(m["name"], True, m["id"])
 
     def list(self, d: Entry) -> list[Entry]:
-        if d.ref in self._ls:
-            return self._ls[d.ref]
+        import time
+        hit = _LS_CACHE.get(d.ref)
+        if hit and time.time() - hit[0] < 60:
+            return hit[1]
         out, token = [], None
         while True:
             r = self.svc.files().list(
@@ -51,7 +61,7 @@ class DriveSource(SourceAdapter):
             token = r.get("nextPageToken")
             if not token:
                 break
-        self._ls[d.ref] = out
+        _LS_CACHE[d.ref] = (time.time(), out)
         return out
 
     def _download(self, file_id: str, dest: Path) -> None:
@@ -66,13 +76,17 @@ class DriveSource(SourceAdapter):
         tmp.replace(dest)
 
     def read_text(self, f: Entry) -> str:
+        ck = (f.ref, f.modified)
+        if ck in _TEXT_CACHE:
+            return _TEXT_CACHE[ck]
         buf = io.BytesIO()
         from googleapiclient.http import MediaIoBaseDownload
         dl = MediaIoBaseDownload(buf, self.svc.files().get_media(fileId=f.ref, supportsAllDrives=True))
         done = False
         while not done:
             _, done = dl.next_chunk(num_retries=3)
-        return buf.getvalue().decode("utf-8-sig", "replace")
+        _TEXT_CACHE[ck] = buf.getvalue().decode("utf-8-sig", "replace")
+        return _TEXT_CACHE[ck]
 
     def materialize(self, ref: str, name: str) -> Path:
         dest = self.cache / f"{ref}_{name}"

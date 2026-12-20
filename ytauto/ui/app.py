@@ -659,17 +659,29 @@ def scan_page(channel: str = ""):
         from nicegui import run as nrun
         from ..scanner import collect_candidates
         body.clear()
+        prog = {"d": 0, "t": 0}
         with body:
-            with ui.row().classes("p-6 items-center gap-3"):
-                ui.spinner(size="lg"); ui.label("Đang đọc thư mục nguồn…").classes("muted")
+            with ui.column().classes("p-6 gap-2 w-full"):
+                with ui.row().classes("items-center gap-3"):
+                    ui.spinner(size="lg"); plabel = ui.label("Đang đọc thư mục nguồn…").classes("muted")
+                pbar = ui.linear_progress(0, show_value=False, size="6px").props("rounded").classes("w-full")
+        def tick_p():
+            if prog["t"]:
+                plabel.text = f"Đang đọc thư mục nguồn… {prog['d']}/{prog['t']}"
+                pbar.value = prog["d"] / prog["t"]
+        ptimer = ui.timer(0.3, tick_p)
+        t0 = datetime.now()
         try:
             c = CTL.cfg()
-            state["cands"] = await nrun.io_bound(collect_candidates, c, CTL.store(), c.channel(sel.value))
+            state["cands"] = await nrun.io_bound(collect_candidates, c, CTL.store(), c.channel(sel.value),
+                                                 lambda d, t: prog.update(d=d, t=t))
+            CTL.log(f"🔍 Đọc {len(state['cands'])} thư mục trong {(datetime.now() - t0).total_seconds():.1f}s")
         except Exception as e:
-            body.clear()
+            ptimer.deactivate(); body.clear()
             with body:
                 ui.label(f"Lỗi: {e}").classes("text-red-7 p-6")
             return
+        ptimer.deactivate()
         render()
 
     def submit():

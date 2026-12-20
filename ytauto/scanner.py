@@ -73,8 +73,9 @@ class Candidate:
     def selectable(self) -> bool:
         return self.video is not None and not self.errors and self.queued is None
 
-def collect_candidates(cfg: Config, store: Store, ch: ChannelCfg) -> list[Candidate]:
-    """Quét nguồn nhưng KHÔNG ghi DB: trả về danh sách video để người dùng chọn."""
+def collect_candidates(cfg: Config, store: Store, ch: ChannelCfg, progress=None) -> list[Candidate]:
+    """Quét nguồn nhưng KHÔNG ghi DB: trả về danh sách video để người dùng chọn.
+    Đọc song song nhiều thư mục; video đã trong hàng đợi thì không đọc lại file tiêu đề/mô tả."""
     tz, lead = cfg.settings.timezone, cfg.settings.run.min_lead_minutes
     src = make_source(cfg, ch)
     folders = sorted((e for e in src.list(src.root()) if e.is_dir), key=lambda e: _natural(e.name))
@@ -93,22 +94,46 @@ def collect_candidates(cfg: Config, store: Store, ch: ChannelCfg) -> list[Candid
                                      it.meta, it.publish_at, list(it.errors), list(it.warnings),
                                      store.by_key(key) if it.video else None, "metadata.json"))
     else:
-        for f in folders:
-            c = collect(src, f, ch.mapping)
-            if not c.video:
-                out.append(Candidate(len(out), f"novideo:{f.name}", f.name, None, None, c.thumb, c.title, c.description,
+        from concurrent.futures import ThreadPoolExecutor
+        from .mapping import resolve
+        done = [0]
+
+        def one(f):
+            try:
+                video = resolve(src, f, ch.mapping.video)
+                if video:
+                    key = src.key_for(video, f)
+                    job = store_q.get(key)
+                    if job:                                       # đã trong hàng đợi → không đọc thêm gì
+                        return Candidate(0, key, f.name, None, video, None, job.raw_title, "", {}, queued=job)
+                c = collect(src, f, ch.mapping)
+                if not c.video:
+                    return Candidate(0, f"novideo:{f.name}", f.name, None, None, c.thumb, c.title, c.description,
                                      c.meta, errors=[f"Không thấy video theo luật '{ch.mapping.video}'"],
-                                     title_source=c.title_source)); continue
-            key = src.key_for(c.video, f)
-            pub = None
-            if c.meta.get("publishAt"):
-                try: pub = parse_publish_at(c.meta["publishAt"], tz)
-                except Exception: pass
-            warns = [f"thiếu {m}" for m in c.missing]
-            if c.thumb and c.thumb.size > 2 * 1024 * 1024:
-                warns.append("thumbnail > 2MB, YouTube sẽ từ chối")
-            out.append(Candidate(len(out), key, f.name, None, c.video, c.thumb, c.title, c.description, c.meta, pub,
-                                 [], warns, store.by_key(key), c.title_source))
+                                     title_source=c.title_source)
+                pub = None
+                if c.meta.get("publishAt"):
+                    try: pub = parse_publish_at(c.meta["publishAt"], tz)
+                    except Exception: pass
+                warns = [f"thiếu {m}" for m in c.missing]
+                if c.thumb and c.thumb.size > 2 * 1024 * 1024:
+                    warns.append("thumbnail > 2MB, YouTube sẽ từ chối")
+                return Candidate(0, src.key_for(c.video, f), f.name, None, c.video, c.thumb, c.title, c.description,
+                                 c.meta, pub, [], warns, None, c.title_source)
+            except Exception as e:
+                return Candidate(0, f"error:{f.name}", f.name, None, None, None, f.name, "", {}, errors=[f"Lỗi đọc: {e}"])
+            finally:
+                done[0] += 1
+                if progress: progress(done[0], len(folders))
+
+        # tra cứu hàng đợi trước (1 truy vấn) để luồng con không đụng SQLite
+        store_q = {j.source_key: j for j in store.list(channel=ch.name, limit=100000)}
+        workers = 8
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            res = list(ex.map(one, folders))                     # giữ nguyên thứ tự thư mục
+        for i, c in enumerate(res):
+            c.order = i
+        out.extend(res)
     return out
 
 def render_title(ch: ChannelCfg, c: Candidate, n, tz: str) -> str:

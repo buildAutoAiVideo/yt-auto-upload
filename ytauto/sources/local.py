@@ -10,6 +10,7 @@ class LocalSource(SourceAdapter):
         if not root:
             raise ValueError("source.root chưa cấu hình")
         self._root = Path(root).expanduser()
+        self._ls: dict[str, list[Entry]] = {}          # cache trong 1 lần quét (mỗi luật ánh xạ không liệt kê lại)
         if not self._root.is_dir():
             raise FileNotFoundError(f"Không thấy thư mục nguồn: {self._root}")
 
@@ -22,6 +23,8 @@ class LocalSource(SourceAdapter):
         return self._entry(self._root)
 
     def list(self, d: Entry) -> list[Entry]:
+        if d.ref in self._ls:
+            return self._ls[d.ref]
         out = []
         for p in Path(d.ref).iterdir():
             if p.name.startswith(("~$", ".")) or p.name.lower() == "desktop.ini":
@@ -30,6 +33,7 @@ class LocalSource(SourceAdapter):
                 out.append(self._entry(p))
             except OSError:
                 continue          # file đang sync/khóa
+        self._ls[d.ref] = out
         return out
 
     def read_text(self, f: Entry) -> str:
