@@ -202,6 +202,20 @@ def resolve(job_id: int,
     con.print(f"#{job_id} → {st.get(job_id).status}")
 
 @app.command()
+def diag(job_id: int):
+    """Chẩn đoán trực tiếp với YouTube: token thuộc kênh nào, xác minh SĐT, video còn không, lý do bị từ chối."""
+    from . import youtube_api
+    cfg, st = ctx()
+    j = st.get(job_id)
+    if not j: raise typer.BadParameter("Không có job")
+    svc = youtube_api.service(cfg, j.channel)
+    if svc is None:
+        con.print(f"[red]Kênh '{j.channel}' chưa có token API: ytauto auth {j.channel}[/]"); return
+    icon = {"ok": "[green]✔[/]", "warn": "[yellow]⚠[/]", "error": "[red]✘[/]", "info": "•"}
+    for lv, k, v in youtube_api.diagnose(svc, j.video_id):
+        con.print(f"{icon[lv]} [bold]{k}[/]: {v}")
+
+@app.command()
 def history(job_id: int):
     """Lịch sử xử lý 1 job."""
     cfg, st = ctx()

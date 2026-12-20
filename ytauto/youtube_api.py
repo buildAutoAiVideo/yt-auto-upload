@@ -46,7 +46,8 @@ def find_uploaded(svc, title: str, started_at: Optional[datetime]) -> Optional[s
 def evaluate(item: Optional[dict], expected_publish: datetime) -> tuple[str, str]:
     """So trạng thái thực tế với kỳ vọng → (status mới, thông điệp)."""
     if item is None:
-        return "FAILED", "Không thấy video trên YouTube (đã bị xóa?)"
+        return "FAILED", ("YouTube không trả về video này (có thể đã bị xóa/từ chối, hoặc bị khóa do project chưa audit). "
+                          "Mở job → nút 'Chẩn đoán YouTube' để biết chính xác")
     st = item.get("status", {})
     up, priv = st.get("uploadStatus"), st.get("privacyStatus")
     if up in ("failed", "rejected"):
@@ -62,3 +63,57 @@ def evaluate(item: Optional[dict], expected_publish: datetime) -> tuple[str, str
     if priv == "private" and not pa:
         return "FAILED", "Video private nhưng không có publishAt (project API chưa audit, hoặc lịch bị bỏ)"
     return "UPLOADED", f"privacy={priv}, chưa xác định lịch"
+
+
+def diagnose(svc, video_id: str | None) -> list[tuple[str, str, str]]:
+    """Chẩn đoán trực tiếp với YouTube. Trả về [(level ok|warn|error|info, mục, nội dung)]."""
+    out = []
+    # 1. token thuộc kênh nào + trạng thái xác minh
+    try:
+        ch = svc.channels().list(part="snippet,status,contentDetails", mine=True).execute().get("items", [])
+    except Exception as e:
+        return [("error", "Token", f"Không gọi được YouTube bằng token này: {e}")]
+    if not ch:
+        return [("error", "Token", "Token không gắn với kênh YouTube nào (tài khoản chưa tạo kênh / chọn nhầm tài khoản)")]
+    c = ch[0]; st = c.get("status", {})
+    out.append(("info", "Kênh của token", f"{c['snippet']['title']} ({c['id']})"))
+    lu = st.get("longUploadsStatus")
+    if lu == "allowed":
+        out.append(("ok", "Xác minh SĐT", "Đã xác minh (được đặt thumbnail, video > 15 phút)"))
+    else:
+        out.append(("error", "Xác minh SĐT", f"longUploadsStatus={lu}: kênh CHƯA xác minh số điện thoại → "
+                    "không đặt được thumbnail (lỗi forbidden), không đăng video > 15 phút. Vào youtube.com/verify"))
+    if not video_id:
+        return out
+    # 2. video theo id
+    try:
+        items = svc.videos().list(part="status,snippet,processingDetails,contentDetails", id=video_id).execute().get("items", [])
+    except Exception as e:
+        items = None; out.append(("error", "Video", f"Lỗi videos.list: {e}"))
+    if items:
+        v = items[0]; s = v["status"]; p = v.get("processingDetails", {})
+        out.append(("ok", "Video", f"Còn tồn tại trên kênh {v['snippet'].get('channelTitle')} · \"{v['snippet']['title']}\""))
+        out.append(("info", "Trạng thái", f"uploadStatus={s.get('uploadStatus')} · privacyStatus={s.get('privacyStatus')} · "
+                    f"publishAt={s.get('publishAt') or '—'} · xử lý={p.get('processingStatus', '—')}"))
+        if s.get("uploadStatus") in ("rejected", "failed", "deleted"):
+            out.append(("error", "Lý do", f"{s.get('uploadStatus')}: {s.get('rejectionReason') or s.get('failureReason')}"))
+        if s.get("privacyStatus") == "private" and not s.get("publishAt"):
+            out.append(("error", "Lịch", "Video private nhưng KHÔNG có publishAt → thường do project API chưa qua audit "
+                        "(video bị khóa private). Kiểm tra Studio → Content"))
+    elif items == []:
+        # 3. có trong playlist uploads không
+        found = None
+        try:
+            for u in recent_uploads(svc, 50):
+                if u["id"] == video_id:
+                    found = u
+        except Exception:
+            pass
+        if found:
+            out.append(("warn", "Video", "Có trong danh sách uploads của kênh nhưng videos.list không trả về: "
+                        "video đang bị YouTube giữ lại / xử lý. Kiểm tra Studio → Content"))
+        else:
+            out.append(("error", "Video", f"Không còn trên kênh {c['snippet']['title']}: YouTube đã xóa hoặc từ chối video "
+                        "(trùng lặp, bản quyền, vi phạm chính sách, hoặc tài khoản/project bị hạn chế). "
+                        "Kiểm tra Studio → Content và email từ YouTube"))
+    return out

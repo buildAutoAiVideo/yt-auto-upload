@@ -532,7 +532,41 @@ def job_dialog(job_id: int, on_change):
                 ui.button("Xác nhận", on_click=ok).props("unelevated no-caps")
             d2.open()
 
+        async def do_diag():
+            from nicegui import run as nrun
+            from .. import youtube_api
+            with ui.dialog() as dd, ui.card().classes("card w-[760px] max-w-[95vw] p-5 gap-2"):
+                ui.label("Chẩn đoán YouTube").classes("text-lg font-bold")
+                box = ui.column().classes("w-full gap-1")
+                with box:
+                    ui.spinner()
+            dd.open()
+            def work():
+                svc = youtube_api.service(CTL.cfg(), j.channel)
+                if svc is None:
+                    return [("error", "Token", f"Kênh '{j.channel}' chưa có token API. Chạy: ytauto auth {j.channel}")]
+                return youtube_api.diagnose(svc, CTL.store().get(job_id).video_id)
+            try:
+                res = await nrun.io_bound(work)
+            except Exception as e:
+                res = [("error", "Lỗi", str(e))]
+            CTL.log(f"🩺 Chẩn đoán #{job_id}: " + " | ".join(f"{k}: {v}" for lv, k, v in res if lv != "ok"))
+            CTL.store().add_history(job_id, "DIAG", "INFO", " | ".join(f"[{lv}] {k}: {v}" for lv, k, v in res)[:2000])
+            box.clear()
+            with box:
+                for lv, k, v in res:
+                    ic, col = LV_ICON.get(lv, ("info", "text-blue-6"))
+                    with ui.row().classes("w-full no-wrap items-start gap-2 py-1"):
+                        ui.icon(ic).classes(col + " mt-0.5"); ui.label(k).classes("font-medium w-32 shrink-0")
+                        ui.label(v).classes("text-sm flex-1 break-words")
+                with ui.row().classes("gap-2 pt-2"):
+                    ui.button("Copy", icon="content_copy", on_click=lambda: (ui.clipboard.write(
+                        "\n".join(f"[{lv}] {k}: {v}" for lv, k, v in res)), ui.notify("Đã copy"))).props("flat no-caps")
+                    ui.button("Đóng", on_click=dd.close).props("flat no-caps")
+
         with ui.row().classes("w-full justify-end gap-2 pt-2"):
+            if j.video_id or j.status in ("FAILED", "UPLOADED", "SCHEDULED", "UPLOAD_UNKNOWN"):
+                ui.button("Chẩn đoán YouTube", icon="medical_information", on_click=do_diag).props("flat no-caps color=deep-purple")
             if j.status == "UPLOAD_UNKNOWN":
                 ui.button("Đã có trên kênh…", icon="link", on_click=resolve_with_id).props("flat no-caps")
                 ui.button("Chưa upload → chờ lại", icon="restart_alt", on_click=lambda: act("not_uploaded")).props("flat no-caps color=warning")
