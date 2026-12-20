@@ -21,8 +21,9 @@ Có **giao diện web** (`ytauto ui`) và **dòng lệnh** (`ytauto ...`). Hai c
 8. [Trạng thái và chống đăng trùng](#8-trạng-thái-và-chống-đăng-trùng)
 9. [Dữ liệu và sao lưu](#9-dữ-liệu-và-sao-lưu)
 10. [Build bản phát hành](#10-build-bản-phát-hành)
-11. [Xử lý sự cố](#11-xử-lý-sự-cố)
-12. [Cấu trúc mã nguồn](#12-cấu-trúc-mã-nguồn)
+11. [Video tới giờ mà chưa đăng](#11-video-đã-tới-giờ-hẹn-nhưng-chưa-đăng)
+12. [Xử lý sự cố](#12-xử-lý-sự-cố)
+13. [Cấu trúc mã nguồn](#13-cấu-trúc-mã-nguồn)
 
 ---
 
@@ -167,6 +168,10 @@ Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đ
 - **Biểu đồ lịch 14 ngày tới**, chia theo kênh.
 - **Kênh hôm nay:** số video đã upload so với `daily_limit`.
 - **Sắp phát hành** và **Hoạt động gần đây**.
+- **Tiến trình upload** (trên cùng):
+  - video đang xử lý, bước hiện tại, thanh %, dung lượng đã gửi, tốc độ, thời gian còn lại;
+  - khi không có video nào đang chạy: số video đang chờ, kèm nhắc bấm **Upload** hoặc thời gian tới lượt Tự động kế tiếp;
+  - cảnh báo các video **đã quá giờ đăng mà chưa upload**.
 
 ### 5.3. Kênh
 - Mỗi kênh là một thẻ, gồm: uploader, layout, nguồn, giới hạn upload/ngày, **tiêu đề mẫu**, số tập tiếp theo, và công tắc bật/tắt kênh.
@@ -313,7 +318,33 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -WheelOnly
 
 Nếu test lỗi, build sẽ dừng. Khi lên phiên bản mới, tăng `version` trong `pyproject.toml` và `ytauto\__init__.py`.
 
-## 11. Xử lý sự cố
+## 11. Video đã tới giờ hẹn nhưng chưa đăng
+Kiểm tra lần lượt:
+
+| Kiểm tra | Ở đâu | Nếu đúng như vậy thì… |
+|---|---|---|
+| Job vẫn **Chờ** (PENDING) | Hàng đợi | Video **chưa được upload**. Tool chỉ upload khi bạn bấm **Upload**, khi bật **Tự động**, hoặc khi chạy `ytauto daemon`. Lúc upload, giờ đăng đã qua nên tool tự dời sang **cùng giờ ngày hôm sau**. Muốn đăng ngay hôm nay: mở job, đặt giờ mới cách hiện tại ít nhất 10 phút, rồi bấm Upload |
+| Job **Đang upload** | Tổng quan → *Tiến trình upload* | Video đang lên YouTube, xem % và thời gian còn lại. YouTube chỉ phát hành sau khi upload xong |
+| Job **Lỗi** / **Cần đối soát** | Hàng đợi → chi tiết → Lịch sử | Xem lỗi. Sửa rồi bấm Retry, hoặc **Sync** |
+| Job **Đã upload** / **Đã lên lịch** | Studio → Content | Kiểm tra cột Visibility. Nếu là **Private** mà không có lịch hẹn và bạn dùng uploader API: project chưa qua audit, YouTube khóa private |
+| Đã lên lịch đúng giờ nhưng vẫn chưa public | Studio | YouTube có thể trễ vài phút. Video chưa xử lý xong (Processing) cũng có thể bị lùi giờ |
+
+**Nhật ký** ghi từng bước của mỗi lượt upload:
+```
+📋 Hàng đợi: 4 chờ, 1 lỗi sẽ thử lại · tối đa 10 video lượt này
+   • #8 [enigmas] đăng 20/12 16:40  ⚠ ĐÃ QUA GIỜ → sẽ dời sang ngày mai · …
+▶ #8 [enigmas/studio] …
+   giờ đăng 21/12/2026 16:40 · nguồn gdrive
+  ⬇ Tải video từ Drive · 45% · 360MB/800MB · 12MB/s · còn ~0m37s
+  ✓ file sẵn sàng: 800MB trong 1m05s (12.3MB/s)
+  • Mở YouTube Studio · • Điền tiêu đề / mô tả · • Đặt thumbnail · • Đặt lịch phát hành: 21/12/2026 16:40
+  ⬆ Uploading 40% … (đã chờ 95s)
+  ✓ upload xong trong 3m12s · tổng 4m30s
+✅ #8 … → 21/12 16:40
+```
+Log đầy đủ nằm ở `logs\ytauto.log`.
+
+## 12. Xử lý sự cố
 | Hiện tượng | Xử lý |
 |---|---|
 | `SelectorError` / timeout ở Studio | Xem ảnh trong `logs\studio\`, sửa `ytauto\uploaders\selectors.py` |
@@ -328,7 +359,7 @@ Nếu test lỗi, build sẽ dừng. Khi lên phiên bản mới, tăng `version
 | UI báo "Đang chạy: …" | Đợi tác vụ xong, hoặc bấm ⏹ |
 | Cổng 8080 bị chiếm | `ytauto ui --port 8090` |
 
-## 12. Cấu trúc mã nguồn
+## 13. Cấu trúc mã nguồn
 ```
 ytauto/
 ├── cli.py            # lệnh dòng lệnh (Typer)

@@ -45,7 +45,7 @@ class LocalSource(SourceAdapter):
                 continue
         return raw.decode("utf-8", "replace")
 
-    def materialize(self, ref: str, name: str) -> Path:
+    def materialize(self, ref: str, name: str, progress=None) -> Path:
         p = Path(ref)
         if not p.exists():
             raise FileNotFoundError(f"File không còn tồn tại: {p}")

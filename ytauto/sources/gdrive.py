@@ -64,7 +64,7 @@ class DriveSource(SourceAdapter):
         _LS_CACHE[d.ref] = (time.time(), out)
         return out
 
-    def _download(self, file_id: str, dest: Path) -> None:
+    def _download(self, file_id: str, dest: Path, progress=None) -> None:
         from googleapiclient.http import MediaIoBaseDownload
         tmp = dest.with_suffix(dest.suffix + ".part")
         with open(tmp, "wb") as fh:
@@ -72,7 +72,9 @@ class DriveSource(SourceAdapter):
                                      chunksize=32 * 1024 * 1024)
             done = False
             while not done:
-                _, done = dl.next_chunk(num_retries=5)
+                st, done = dl.next_chunk(num_retries=5)
+                if progress and st:
+                    progress(st.resumable_progress, st.total_size)
         tmp.replace(dest)
 
     def read_text(self, f: Entry) -> str:
@@ -88,10 +90,10 @@ class DriveSource(SourceAdapter):
         _TEXT_CACHE[ck] = buf.getvalue().decode("utf-8-sig", "replace")
         return _TEXT_CACHE[ck]
 
-    def materialize(self, ref: str, name: str) -> Path:
+    def materialize(self, ref: str, name: str, progress=None) -> Path:
         dest = self.cache / f"{ref}_{name}"
         if not dest.exists() or dest.stat().st_size == 0:
-            self._download(ref, dest)
+            self._download(ref, dest, progress)
         return dest
 
     def cleanup(self, ref: str) -> None:

@@ -8,7 +8,9 @@ from typing import Callable, Optional
 from ..config import load_config
 from ..store import Store
 
-_MARKUP = re.compile(r"\[/?[a-z #]*\]")
+# chỉ bỏ thẻ định dạng của rich ([red], [/], [bold green]…), giữ nguyên nội dung như [enigmas]
+_STYLE = r"(?:bold|dim|italic|underline|red|green|yellow|blue|magenta|cyan|white|black|grey\d*)"
+_MARKUP = re.compile(rf"\[/(?:{_STYLE}(?: {_STYLE})*)?\]|\[{_STYLE}(?: {_STYLE})*\]")
 
 class Controller:
     def __init__(self, base: Path):
@@ -21,7 +23,8 @@ class Controller:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._auto_thread: Optional[threading.Thread] = None
-        self.version = 0                     # tăng mỗi khi dữ liệu đổi → UI biết để làm mới
+        self.version = 0
+        self.next_auto: Optional[float] = None   # thời điểm chế độ Tự động chạy lượt tiếp theo                     # tăng mỗi khi dữ liệu đổi → UI biết để làm mới
 
     # ---------- tiện ích ----------
     def cfg(self):
@@ -95,6 +98,8 @@ class Controller:
     # ---------- chế độ tự động (thay cho daemon) ----------
     def set_auto(self, on: bool) -> None:
         self.auto = on
+        if not on:
+            self.next_auto = None
         self.log("🤖 Bật chế độ tự động" if on else "🤖 Tắt chế độ tự động")
         if on and not (self._auto_thread and self._auto_thread.is_alive()):
             self._auto_thread = threading.Thread(target=self._auto_loop, daemon=True, name="ytauto-auto")
@@ -109,4 +114,5 @@ class Controller:
             if not self.busy and now >= next_run:
                 self.start("Upload tự động", lambda: f"{self.do_run()} · {self.do_sync()}")
                 next_run = now + rc.run_every_min * 60
+            self.next_auto = next_run if self.auto else None
             time.sleep(5)

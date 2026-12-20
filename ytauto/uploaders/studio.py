@@ -109,7 +109,13 @@ class StudioUploader(Uploader):
             p.goto(STUDIO)       # reset UI cho job sau
             raise
 
+    def _step(self, req, log, step, detail=""):
+        log(f"  • {step}" + (f": {detail}" if detail else ""))
+        if req.on_progress:
+            req.on_progress(step, detail=detail)
+
     def _upload(self, p, req: UploadRequest, log) -> str:
+        self._step(req, log, "Mở YouTube Studio", req.studio_channel_id or "kênh mặc định")
         url = f"{STUDIO}/channel/{req.studio_channel_id}" if req.studio_channel_id else STUDIO
         p.goto(url, wait_until="domcontentloaded")
         if "accounts.google.com" in p.url:
@@ -117,6 +123,7 @@ class StudioUploader(Uploader):
         self._pause(2, 3)
 
         # 1. mở dialog + chọn file
+        self._step(req, log, "Mở hộp thoại upload")
         self._click(S.CREATE_BTN)
         self._click(S.UPLOAD_MENU_ITEM)
         p.locator(S.FILE_INPUT).first.set_input_files(str(req.video))
@@ -126,29 +133,35 @@ class StudioUploader(Uploader):
         self._check_daily_limit()
 
         # 2. Details
+        self._step(req, log, "Điền tiêu đề / mô tả")
         p.locator(S.TITLE_BOX).first.wait_for(state="visible", timeout=120_000)
         time.sleep(2)                                   # Studio tự điền tên file vào title
         self._fill_editable(S.TITLE_BOX, req.title)
         if req.description:
             self._fill_editable(S.DESC_BOX, req.description)
         if req.thumb:
+            self._step(req, log, "Đặt thumbnail", req.thumb.name)
             p.locator(S.THUMB_INPUT).first.set_input_files(str(req.thumb))
             time.sleep(3)
         self._click(S.FOR_KIDS if req.made_for_kids else S.NOT_FOR_KIDS)
         self._set_altered(p, req, log)
 
         # 3. Next x3 → Visibility
+        self._step(req, log, "Qua các bước Video elements / Checks")
         for _ in range(3):
             self._click(S.NEXT_BTN)
 
         # 4. Schedule
+        self._step(req, log, "Đặt lịch phát hành", req.publish_at.astimezone(ZoneInfo(self.cfg.settings.timezone)).strftime("%d/%m/%Y %H:%M"))
         self._set_schedule(p, req.publish_at)
         video_id = self._read_video_id(p)
         if video_id and req.on_video_id:
             req.on_video_id(video_id)                   # lưu ngay, phục vụ đối soát nếu bước sau lỗi
 
         # 5. chờ upload xong rồi mới bấm Schedule
-        self._wait_upload_done(p, log)
+        self._step(req, log, "Chờ upload hoàn tất")
+        self._wait_upload_done(p, log, req)
+        self._step(req, log, "Bấm Schedule")
         self._click(S.DONE_BTN)
         time.sleep(3)
         close = p.locator(S.CLOSE_AFTER).first
@@ -201,16 +214,26 @@ class StudioUploader(Uploader):
         except Exception:
             return ""
 
-    def _wait_upload_done(self, p, log, timeout_s=6 * 3600):
-        t0, last = time.time(), ""
+    def _wait_upload_done(self, p, log, req=None, timeout_s=6 * 3600):
+        t0, last, last_log = time.time(), "", 0.0
+        size = req.video.stat().st_size if req else 0
         while time.time() - t0 < timeout_s:
             self._check_daily_limit()
             err = p.locator(S.ERROR_AREA).first
             if err.count() and (et := (err.inner_text() or "").strip()):
                 raise RuntimeError(f"Studio báo lỗi: {et}")
             lbl = (p.locator(S.PROGRESS_LABEL).first.inner_text() if p.locator(S.PROGRESS_LABEL).count() else "").strip()
-            if lbl != last:
-                log(f"  {lbl}"); last = lbl
+            m = re.search(r"(\d{1,3})\s*%", lbl)
+            if req and req.on_progress:
+                if m and size:
+                    req.on_progress("Upload lên YouTube (Studio)", int(m.group(1)) / 100 * size, size, lbl)
+                else:
+                    req.on_progress("Upload lên YouTube (Studio)", detail=lbl or "đang chờ Studio")
+            # log khi nhãn đổi phần trăm theo bước 10%, hoặc mỗi 60s nếu nhãn không đổi
+            bucket = (int(m.group(1)) // 10) if m else lbl
+            if bucket != last or time.time() - last_log > 60:
+                log(f"  ⬆ {lbl or 'Studio chưa hiện tiến trình'} (đã chờ {int(time.time() - t0)}s)")
+                last, last_log = bucket, time.time()
             if lbl and "uploading" not in lbl.lower() and re.search(r"complete|processing|checks|SD|HD", lbl, re.I):
                 return
             time.sleep(3)

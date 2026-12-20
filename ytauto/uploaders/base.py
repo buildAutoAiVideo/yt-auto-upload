@@ -24,6 +24,7 @@ class UploadRequest:
     on_resumable: Optional[Callable[[str], None]] = None      # lưu ngay URI phiên vào DB
     on_video_id: Optional[Callable[[str], None]] = None       # lưu ngay videoId vào DB
     on_stage: Optional[Callable[[str, str, str], None]] = None  # (action, status, message) → history
+    on_progress: Optional[Callable[..., None]] = None          # (step, done=None, total=None, detail="")
 
 class Uploader(ABC):
     """Interface chung: Studio (Playwright) và YouTube Data API đều implement."""

@@ -23,7 +23,7 @@ class SourceAdapter(ABC):
     @abstractmethod
     def read_text(self, f: Entry) -> str: ...
     @abstractmethod
-    def materialize(self, ref: str, name: str) -> Path:
+    def materialize(self, ref: str, name: str, progress=None) -> Path:
         """Trả về file trên đĩa để upload (gdrive: tải về cache)."""
     def cleanup(self, ref: str) -> None:
         """Xóa file tạm sau khi upload xong (local: không làm gì)."""

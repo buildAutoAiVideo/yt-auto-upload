@@ -12,6 +12,7 @@ from ..store import STATUSES
 from ..title import build_title
 from . import theme
 from .controller import Controller
+from ..progress import TRACKER, fmt_secs
 
 CTL: Controller  # gán trong run()
 NAV = [("dashboard", "Tổng quan", "/"), ("queue_music", "Hàng đợi", "/queue"), ("tv", "Kênh", "/channels"),
@@ -86,6 +87,12 @@ def frame(active: str):
         except Exception:
             quota_lbl.text = ""
         auto.value = CTL.auto
+        if CTL.auto and CTL.next_auto:
+            import time as _t
+            left = CTL.next_auto - _t.time()
+            auto.text = "Tự động · đang chạy" if CTL.busy else f"Tự động · lượt tới {fmt_secs(left) if left > 0 else 'ngay'}"
+        else:
+            auto.text = "Tự động"
     ui.timer(1.5, tick)
     tick()
 
@@ -101,6 +108,7 @@ def dashboard():
     frame("/")
     with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-5"):
         page_title("Tổng quan", "Tình trạng hàng đợi, lịch phát hành và hoạt động gần đây")
+        live_card = card().classes("gap-2")
         stats_row = ui.row().classes("w-full gap-4 flex-nowrap max-md:flex-wrap")
         with ui.row().classes("w-full gap-5 flex-nowrap max-lg:flex-wrap items-stretch"):
             with card().classes("flex-[3] min-w-0"):
@@ -201,12 +209,51 @@ def dashboard():
                         ui.label(h["message"] or "").classes("muted text-xs truncate w-full")
                     ui.label(fmt_dt(h["at"], "%H:%M")).classes("muted text-xs")
 
-    refresh()
+    def render_live():
+        live_card.clear()
+        st = CTL.store(); now = datetime.now(timezone.utc)
+        pend = st.list("PENDING", limit=1000)
+        late = [j for j in pend if j.publish_dt < now + timedelta(minutes=5)]
+        with live_card:
+            with ui.row().classes("w-full items-center gap-2"):
+                ui.icon("cloud_upload").classes("text-primary")
+                ui.label("Tiến trình upload").classes("font-semibold")
+                ui.space()
+                ui.label(f"Tác vụ: {CTL.task}" if CTL.busy else "Không có tác vụ đang chạy").classes("muted text-sm")
+            if TRACKER.jobs:
+                for pr in list(TRACKER.jobs.values()):
+                    with ui.column().classes("w-full gap-1"):
+                        with ui.row().classes("w-full items-center no-wrap gap-2"):
+                            ui.label(f"#{pr.job_id}").classes("mono muted")
+                            ui.label(pr.title).classes("truncate font-medium flex-1 min-w-0")
+                            ui.label(f"đã chạy {fmt_secs(__import__('time').time() - pr.started)}").classes("muted text-xs")
+                        if pr.pct is not None:
+                            ui.linear_progress(pr.pct, show_value=False, size="10px").props("rounded")
+                        else:
+                            ui.linear_progress(show_value=False, size="10px").props("rounded indeterminate")
+                        ui.label(pr.summary()).classes("text-sm")
+            elif pend:
+                msg = (f"Có {len(pend)} video đang chờ upload. "
+                       + ("Chế độ Tự động đang bật, lượt tới sau "
+                          + fmt_secs(max(0, (CTL.next_auto or 0) - __import__('time').time())) if CTL.auto and CTL.next_auto
+                          else "Bấm **Upload** trên thanh trên cùng, hoặc bật **Tự động**."))
+                ui.markdown(msg).classes("text-sm")
+            else:
+                ui.label("Không có video nào đang chờ upload.").classes("muted text-sm")
+            if late:
+                with ui.row().classes("w-full items-start gap-2 bg-amber-1 text-amber-10 rounded-lg p-2"):
+                    ui.icon("warning").classes("text-amber-8")
+                    ui.label(f"{len(late)} video đã quá giờ đăng mà chưa upload "
+                             f"(#{', #'.join(str(j.id) for j in late[:5])}). Khi upload, tool sẽ dời sang cùng giờ ngày hôm sau. "
+                             "Muốn giữ đúng ngày: mở job trong Hàng đợi và đặt giờ mới.").classes("text-sm")
+
+    refresh(); render_live()
     last = {"v": CTL.version}
     def maybe():
         if CTL.version != last["v"]:
             last["v"] = CTL.version; refresh()
     ui.timer(3, maybe)
+    ui.timer(1.5, render_live)
 
 # ================================================================== HÀNG ĐỢI
 COLUMNS = [
@@ -258,7 +305,11 @@ def queue(status: str = "", channel: str = ""):
                          "publish": fmt_dt(j.publish_at, "%Y-%m-%d %H:%M"), "status": j.status,
                          "status_label": theme.STATUS_LABEL.get(j.status, j.status),
                          "color": theme.STATUS_COLOR.get(j.status, "grey"),
-                         "info": f"youtu.be/{j.video_id}" if j.video_id else (j.error or "")})
+                         "info": (f"⏳ {TRACKER.jobs[j.id].summary()}" if j.id in TRACKER.jobs
+                                  else f"youtu.be/{j.video_id}" if j.video_id
+                                  else "⚠ quá giờ đăng, sẽ dời sang ngày mai" if j.status == "PENDING"
+                                       and j.publish_dt < datetime.now(timezone.utc) + timedelta(minutes=5)
+                                  else (j.error or ""))})
         table.rows = rows
         table.update()
 
@@ -283,6 +334,7 @@ def queue(status: str = "", channel: str = ""):
         if CTL.version != last["v"]:
             last["v"] = CTL.version; refresh()
     ui.timer(3, maybe)
+    ui.timer(2, lambda: TRACKER.jobs and refresh())
 
 def job_dialog(job_id: int, on_change):
     st = CTL.store(); j = st.get(job_id); z = tz()
@@ -294,6 +346,19 @@ def job_dialog(job_id: int, on_change):
             status_badge(j.status)
         if j.error:
             ui.label(j.error).classes("text-red-7 text-sm bg-red-1 rounded-lg p-2 w-full")
+        live = ui.column().classes("w-full gap-1")
+        def upd_live():
+            live.clear()
+            pr = TRACKER.jobs.get(job_id)
+            if not pr:
+                return
+            with live:
+                if pr.pct is not None:
+                    ui.linear_progress(pr.pct, show_value=False, size="10px").props("rounded")
+                else:
+                    ui.linear_progress(show_value=False, size="10px").props("rounded indeterminate")
+                ui.label(pr.summary()).classes("text-sm")
+        upd_live(); ui.timer(1.5, upd_live)
         with ui.tabs().classes("w-full").props("align=left no-caps") as tabs:
             t1 = ui.tab("Chi tiết"); t2 = ui.tab("Lịch sử")
         with ui.tab_panels(tabs, value=t1).classes("w-full bg-transparent"):

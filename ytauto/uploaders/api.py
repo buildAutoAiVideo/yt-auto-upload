@@ -99,21 +99,32 @@ class ApiUploader(Uploader):
             self.store.add_quota(COST["insert"], "videos.insert")   # bị trừ kể cả khi lỗi giữa chừng
             stage("UPLOAD", "STARTED", f"videos.insert {size / 1048576:.0f}MB")
 
+        prog = req.on_progress or (lambda *a, **k: None)
+        prog("Upload lên YouTube (API)", 0, size)
         resp, retry, last, saved_uri = None, 0, -1, bool(req.resume_uri)
         while vid is None and resp is None:
             try:
                 st, resp = insert.next_chunk()
                 if insert.resumable_uri and not saved_uri and req.on_resumable:
                     req.on_resumable(insert.resumable_uri); saved_uri = True
-                if st and int(st.progress() * 10) != last:
-                    last = int(st.progress() * 10); log(f"  upload {st.progress():.0%}")
+                if st:
+                    prog("Upload lên YouTube (API)", st.resumable_progress, size)
+                    if int(st.progress() * 10) != last:
+                        last = int(st.progress() * 10)
+                        log(f"  ⬆ upload {st.progress():.0%} ({st.resumable_progress / 1048576:.0f}/{size / 1048576:.0f}MB)")
             except HttpError as e:
                 if e.resp.status in RETRY_STATUS and retry < 8:
-                    retry += 1; time.sleep(min(2 ** retry, 64) + random.random()); continue
+                    retry += 1; w = min(2 ** retry, 64)
+                    log(f"  ⚠ YouTube lỗi {e.resp.status}, thử lại lần {retry}/8 sau {w}s")
+                    prog("Chờ thử lại", detail=f"lỗi {e.resp.status}, lần {retry}/8")
+                    time.sleep(w + random.random()); continue
                 self._raise_mapped(e)
-            except (ConnectionError, TimeoutError, OSError):
+            except (ConnectionError, TimeoutError, OSError) as e:
                 if retry < 8:
-                    retry += 1; time.sleep(min(2 ** retry, 64)); continue
+                    retry += 1; w = min(2 ** retry, 64)
+                    log(f"  ⚠ mất kết nối ({type(e).__name__}), tiếp tục phiên upload sau {w}s (lần {retry}/8)")
+                    prog("Chờ mạng", detail=f"lần {retry}/8")
+                    time.sleep(w); continue
                 raise
         vid = vid or resp["id"]
         if req.on_video_id:
@@ -122,6 +133,7 @@ class ApiUploader(Uploader):
         log(f"  videoId={vid}")
 
         if req.thumb:
+            prog("Đặt thumbnail")
             self.set_thumbnail(req.channel, vid, req.thumb, stage, log)
         if req.playlist_id:
             try:
