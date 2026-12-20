@@ -140,14 +140,18 @@ def render_title(ch: ChannelCfg, c: Candidate, n, tz: str) -> str:
     return build_title(ch.title_template, make_ctx(ch, title=c.raw_title, folder=c.batch or c.folder,
                                                    description=c.description, meta=c.meta, n=n, tz=tz))
 
-def enqueue(cfg: Config, store: Store, ch: ChannelCfg, picks: list[tuple[Candidate, datetime]]) -> list[int]:
+def enqueue(cfg: Config, store: Store, ch: ChannelCfg, picks: list[tuple]) -> list[int]:
     """Đưa các video ĐƯỢC CHỌN vào hàng đợi với giờ đăng do người dùng đặt. Số tập cấp theo thứ tự thư mục."""
     tz = cfg.settings.timezone
     ids = []
     with store.tx():
-        for c, pub in sorted(picks, key=lambda x: x[0].order):
+        for pick in sorted(picks, key=lambda x: x[0].order):
+            c, pub = pick[0], pick[1]
             if not c.selectable or store.has_key(c.key):
                 continue
+            meta = dict(c.meta)
+            if len(pick) > 2 and pick[2] is not None:          # tick "Có dùng AI" ở UI
+                meta["contains_synthetic_media"] = bool(pick[2])
             n = _episode(store, ch, c.meta)
             ctx = make_ctx(ch, title=c.raw_title, folder=c.batch or c.folder, description=c.description, meta=c.meta, n=n, tz=tz)
             jid = store.insert_job(
@@ -156,8 +160,9 @@ def enqueue(cfg: Config, store: Store, ch: ChannelCfg, picks: list[tuple[Candida
                 thumb_ref=c.thumb.ref if c.thumb else None, thumb_name=c.thumb.name if c.thumb else None,
                 raw_title=c.raw_title, title=build_title(ch.title_template, ctx),
                 description=build_description(ch.description_template, ctx), episode=n,
-                publish_at=pub.astimezone(UTC).isoformat(), meta_json=json.dumps(c.meta, ensure_ascii=False))
-            store.add_history(jid, "SCAN", "SUCCESS", f"Chọn tay · đăng {pub.isoformat()}")
+                publish_at=pub.astimezone(UTC).isoformat(), meta_json=json.dumps(meta, ensure_ascii=False))
+            store.add_history(jid, "SCAN", "SUCCESS", f"Chọn tay · đăng {pub.isoformat()}"
+                              + (" · có dùng AI" if meta.get("contains_synthetic_media") else ""))
             ids.append(jid)
     return ids
 

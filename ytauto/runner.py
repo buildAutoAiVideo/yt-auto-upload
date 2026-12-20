@@ -96,7 +96,7 @@ class Runner:
         """Trả về True (xong), False (lỗi), 'BLOCK' (giới hạn kênh), 'QUOTA'."""
         H = lambda action, st, msg="": self.store.add_history(job.id, action, st, msg)
         pub = job.publish_dt
-        min_pub = datetime.now(timezone.utc) + timedelta(minutes=5)   # sát giờ hơn 5 phút mới dời ngày
+        min_pub = datetime.now(timezone.utc) + timedelta(minutes=5)
         if pub < min_pub:
             while pub < min_pub:
                 pub += timedelta(days=1)
@@ -126,6 +126,7 @@ class Runner:
             channel=ch.name, studio_channel_id=ch.studio_channel_id, video=Path(video),
             thumb=Path(thumb) if thumb else None, title=job.title, description=job.description, publish_at=pub,
             made_for_kids=bool(meta.get("made_for_kids", ch.made_for_kids)),
+            contains_synthetic_media=bool(meta.get("contains_synthetic_media", ch.contains_synthetic_media)),
             category_id=str(meta.get("category_id", ch.category_id)),
             tags=meta.get("tags") or ch.tags, playlist_id=ch.playlist_id,
             resume_uri=job.resumable_uri,

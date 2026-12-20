@@ -74,7 +74,8 @@ class ApiUploader(Uploader):
                         "tags": req.tags, "categoryId": req.category_id},
             "status": {"privacyStatus": "private",
                        "publishAt": req.publish_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-                       "selfDeclaredMadeForKids": req.made_for_kids},
+                       "selfDeclaredMadeForKids": req.made_for_kids,
+                       "containsSyntheticMedia": req.contains_synthetic_media},
         }
         media = MediaFileUpload(str(req.video), chunksize=16 * 1024 * 1024, resumable=True)
         insert = yt.videos().insert(part="snippet,status", body=body, media_body=media)

@@ -174,7 +174,8 @@ Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đ
   - **Chung:**
     - mã kênh, tên kênh, cách upload, cấu trúc nguồn;
     - Studio channel ID, category, tags, playlist;
-    - **Upload tối đa/ngày**, made for kids.
+    - **Upload tối đa/ngày**, made for kids;
+    - **Mặc định: video có dùng AI**: giá trị mặc định của cột *Dùng AI* ở màn Quét nguồn.
   - **Tiêu đề:**
     - mẫu tiêu đề, nhãn `{part}`, số tập tiếp theo `{n}`, các chip mẫu nhanh;
     - nhập *Tiêu đề thử* để **xem trước** kết quả cuối cùng (≤ 100 ký tự);
@@ -193,14 +194,23 @@ Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đ
    - ⛔ **không dùng được**: thiếu video, hoặc batch sai dữ liệu. Lý do hiện ngay dưới tên video.
 2. **Tick chọn** các video muốn đăng. Ô tick ở dòng tiêu đề bảng dùng để chọn hoặc bỏ chọn tất cả.
    - Video được chọn hiện ngay **tiêu đề cuối cùng** kèm **số tập dự kiến**. Số tập cấp theo thứ tự thư mục, chỉ tính các video được chọn.
-3. **Đặt giờ đăng**, chọn một trong hai cách:
+3. **Cột "Dùng AI":** tick nếu video có nội dung **bị chỉnh sửa hoặc tạo bằng AI mà trông như thật**, ví dụ:
+   - người thật nói hoặc làm điều họ không làm;
+   - cảnh hoặc sự kiện thật bị chỉnh sửa;
+   - cảnh trông như thật nhưng do AI tạo ra.
+
+   Giá trị mặc định lấy theo cấu hình kênh. Nút **Đánh dấu AI / Bỏ AI** áp dụng cho tất cả video đang chọn.
+   - API: tool gửi lên trường `status.containsSyntheticMedia`.
+   - Studio: tool chọn mục *Altered content: Yes/No*. Nếu đã tick mà không tìm thấy mục này trên Studio, tool **dừng job** để không đăng video thiếu khai báo.
+   - Layout batch: có thể khai sẵn `"contains_synthetic_media": true` cho từng video trong `metadata.json`.
+4. **Đặt giờ đăng**, chọn một trong hai cách:
    - **Từng video:** sửa ô *Ngày đăng* và *Giờ* trên từng dòng;
    - **Xếp lịch nhanh:** nhập *Từ ngày*, *Khung giờ* (ví dụ `19:00` hoặc `12:00, 19:00`) và *Cách nhau (ngày)*, rồi bấm **Áp dụng**. Tool điền giờ cho các video đã chọn theo thứ tự thư mục. Sau đó vẫn sửa tay từng dòng được.
    - Nếu `project.json` hoặc `metadata.json` có sẵn `publishAt` / `publish_at`, giờ đó được điền sẵn.
-4. Bấm **Đưa N video vào hàng đợi**.
+5. Bấm **Đưa N video vào hàng đợi**.
    - Giờ đăng phải sau thời điểm hiện tại ít nhất `min_lead_minutes` phút (mặc định 10).
    - Có video trùng giờ đăng thì tool cảnh báo nhưng vẫn cho thêm.
-5. Sang **Hàng đợi** kiểm tra, rồi bấm **Upload**.
+6. Sang **Hàng đợi** kiểm tra (chi tiết job hiện *Dùng AI: Có/Không*), rồi bấm **Upload**.
 
 Video **không được tick** thì không vào hàng đợi. Lần quét sau chúng vẫn hiện ra để bạn chọn.
 

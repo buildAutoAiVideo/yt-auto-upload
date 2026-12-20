@@ -100,6 +100,7 @@ class ChannelCfg(BaseModel):
     next_episode: int = 1                      # chỉ dùng lần đầu, sau đó bộ đếm nằm trong DB
     schedule: ScheduleCfg = ScheduleCfg()
     made_for_kids: bool = False
+    contains_synthetic_media: bool = False     # mặc định "Có dùng AI / nội dung bị chỉnh sửa, tổng hợp" cho video của kênh
     category_id: str = "27"
     tags: list[str] = []
     playlist_id: Optional[str] = None          # chỉ áp dụng uploader=api

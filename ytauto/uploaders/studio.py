@@ -135,6 +135,7 @@ class StudioUploader(Uploader):
             p.locator(S.THUMB_INPUT).first.set_input_files(str(req.thumb))
             time.sleep(3)
         self._click(S.FOR_KIDS if req.made_for_kids else S.NOT_FOR_KIDS)
+        self._set_altered(p, req, log)
 
         # 3. Next x3 → Visibility
         for _ in range(3):
@@ -155,6 +156,24 @@ class StudioUploader(Uploader):
             try: close.click(timeout=5000)
             except Exception: pass
         return video_id
+
+    def _set_altered(self, p, req: UploadRequest, log):
+        """Khai báo 'Altered content' (nội dung AI / chỉnh sửa, tổng hợp)."""
+        target = S.ALTERED_YES if req.contains_synthetic_media else S.ALTERED_NO
+        loc = p.locator(target).first
+        if not loc.count():
+            more = p.locator(S.SHOW_MORE).first
+            if more.count():
+                more.click(); self._pause()
+        if loc.count():
+            loc.scroll_into_view_if_needed(); loc.click(); self._pause()
+            if req.on_stage: req.on_stage("ALTERED", "SUCCESS", "Có" if req.contains_synthetic_media else "Không")
+        elif req.contains_synthetic_media:
+            # Đã yêu cầu khai báo AI mà không tìm thấy ô → dừng, không đăng thiếu khai báo
+            from ..errors import SelectorError
+            raise SelectorError("Không tìm thấy mục 'Altered content' trên Studio (sửa ALTERED_YES trong selectors.py)")
+        else:
+            log("  ⚠ không thấy mục Altered content, giữ mặc định của Studio (Không)")
 
     def _set_schedule(self, p, at: datetime):
         tz = ZoneInfo(self.cfg.settings.timezone)       # phải trùng múi giờ cài trong tài khoản YouTube

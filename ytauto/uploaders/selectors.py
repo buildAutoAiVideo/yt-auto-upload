@@ -9,6 +9,10 @@ DESC_BOX         = "ytcp-social-suggestions-textbox#description-textarea #textbo
 THUMB_INPUT      = "ytcp-thumbnail-uploader input[type=file], input#file-loader"
 NOT_FOR_KIDS     = 'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]'
 FOR_KIDS         = 'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_MFK"]'
+# Mục "Altered content" trong Details (có thể nằm trong phần "Show more")
+SHOW_MORE        = "ytcp-button#toggle-button"
+ALTERED_YES      = 'tp-yt-paper-radio-button[name="VIDEO_HAS_ALTERED_CONTENT_YES"]'
+ALTERED_NO       = 'tp-yt-paper-radio-button[name="VIDEO_HAS_ALTERED_CONTENT_NO"]'
 NEXT_BTN         = "ytcp-button#next-button"
 SCHEDULE_EXPAND  = "#second-container-expand-button"
 DATE_TRIGGER     = "ytcp-text-dropdown-trigger#datepicker-trigger, #datepicker-trigger"

@@ -311,6 +311,8 @@ def job_dialog(job_id: int, on_change):
                 with ui.grid(columns=2).classes("w-full gap-x-6 gap-y-1 text-sm"):
                     for k, v in [("Thư mục / batch", j.folder), ("Video", j.video_name), ("Thumbnail", j.thumb_name or "—"),
                                  ("Tiêu đề gốc", j.raw_title), ("YouTube", f"https://youtu.be/{j.video_id}" if j.video_id else "—"),
+                                 ("Dùng AI (altered/synthetic)", "Có" if j.meta.get("contains_synthetic_media",
+                                     CTL.cfg().channels.get(j.channel).contains_synthetic_media if CTL.cfg().channels.get(j.channel) else False) else "Không"),
                                  ("Số lần thử", j.retries), ("Tạo lúc", fmt_dt(j.created_at, "%d/%m/%Y %H:%M")),
                                  ("Xác minh lúc", fmt_dt(j.verified_at, "%d/%m/%Y %H:%M") or "—")]:
                         ui.label(k).classes("muted")
@@ -458,6 +460,9 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                     lim = ui.number("Upload tối đa / ngày", value=d["daily_limit"], min=1, format="%d").props("outlined")
                 ui.label("Giờ đăng được đặt cho từng video ở màn Quét nguồn.").classes("muted text-xs")
                 kids = ui.switch("Nội dung dành cho trẻ em (made for kids)", value=d["made_for_kids"])
+                ai_def = ui.switch("Mặc định: video có dùng AI / nội dung chỉnh sửa, tổng hợp (altered or synthetic content)",
+                                   value=d.get("contains_synthetic_media", False))
+                ui.label("Có thể bật/tắt riêng từng video ở màn Quét nguồn.").classes("muted text-xs")
             with ui.tab_panel(tt).classes("p-0 gap-3"):
                 with ui.row().classes("w-full gap-3"):
                     tpl = ui.input("Mẫu tiêu đề", value=d["title_template"]).props("outlined").classes("flex-1")
@@ -507,7 +512,7 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                     title_template=tpl.value, description_template=desc_tpl.value, part_label=part.value,
                     next_episode=int(nxt.value or 1),
                     schedule=d["schedule"],
-                    made_for_kids=kids.value, category_id=cat.value, tags=[t.strip() for t in tags.value.split(",") if t.strip()],
+                    made_for_kids=kids.value, contains_synthetic_media=ai_def.value, category_id=cat.value, tags=[t.strip() for t in tags.value.split(",") if t.strip()],
                     playlist_id=playlist.value.strip() or None, daily_limit=int(lim.value or 1), enabled=ch.enabled)
             except Exception as e:
                 ui.notify(f"Dữ liệu không hợp lệ: {e}", type="negative", multi_line=True); return
@@ -548,15 +553,20 @@ def scan_page(channel: str = ""):
                     .tooltip("Ví dụ: 19:00 hoặc 12:00, 19:00")
                 q_every = ui.number("Cách nhau (ngày)", value=1, min=1, format="%d").props("outlined dense").classes("w-36")
                 ui.button("Áp dụng", icon="event_repeat", on_click=lambda: quick_fill()).props("unelevated no-caps")
+                ui.button("Đánh dấu AI", icon="auto_awesome", on_click=lambda: set_ai(True)).props("flat no-caps color=deep-purple") \
+                    .tooltip("Tick 'Dùng AI' cho các video đã chọn")
+                ui.button("Bỏ AI", on_click=lambda: set_ai(False)).props("flat no-caps color=grey-8")
                 ui.label("Video được xếp theo thứ tự thư mục; mỗi ngày dùng các khung giờ đã nhập.").classes("muted text-xs")
         with card().classes("gap-0 p-0"):
             with ui.row().classes("w-full items-center gap-3 px-4 py-3").style("border-bottom:1px solid rgba(128,128,128,.15)"):
                 master = ui.checkbox(on_change=lambda e: select_all(e.value))
                 ui.label("Video").classes("stat-label muted flex-1")
+                ui.label("Dùng AI").classes("stat-label muted w-20 text-center").tooltip(
+                    "Khai báo với YouTube: nội dung bị chỉnh sửa hoặc tạo bằng AI trông như thật")
                 ui.label("Ngày đăng").classes("stat-label muted w-40")
                 ui.label("Giờ").classes("stat-label muted w-36")
             body = ui.column().classes("w-full gap-0")
-        with ui.row().classes("w-full justify-end gap-3 sticky bottom-0 py-3"):
+        with ui.row().classes("w-full justify-end gap-3 sticky bottom-0 py-3 sticky-bar"):
             add_btn = ui.button("Đưa video đã chọn vào hàng đợi", icon="playlist_add",
                                 on_click=lambda: submit()).props("unelevated no-caps size=lg")
 
@@ -613,6 +623,14 @@ def scan_page(channel: str = ""):
             r["date"].value = day.isoformat(); r["time"].value = times[i % len(times)]
         ui.notify(f"Đã xếp lịch cho {len(rows)} video", type="positive")
 
+    def set_ai(v: bool):
+        rows = selected_rows()
+        if not rows:
+            ui.notify("Chưa chọn video nào", type="warning"); return
+        for r in rows:
+            r["ai"].value = v
+        ui.notify(f"{'Đánh dấu' if v else 'Bỏ'} 'Dùng AI' cho {len(rows)} video", type="positive")
+
     def render():
         body.clear(); state["rows"] = {}
         z = tz()
@@ -643,15 +661,20 @@ def scan_page(channel: str = ""):
                             ui.label(e).classes("text-red-7 text-xs")
                         for w in c.warnings:
                             ui.label(w).classes("text-amber-8 text-xs")
+                    ch_ai = chcfg().contains_synthetic_media
+                    ai_val = bool(c.meta.get("contains_synthetic_media", ch_ai)) if not c.queued else \
+                        bool(c.queued.meta.get("contains_synthetic_media", ch_ai))
+                    with ui.element("div").classes("w-20 flex justify-center"):
+                        ai_cb = ui.checkbox(value=ai_val).props("color=deep-purple").tooltip("Có dùng AI / nội dung tổng hợp")
                     pub = c.publish_at.astimezone(z) if c.publish_at else None
                     d_in = ui.input(value=pub.strftime("%Y-%m-%d") if pub else default_day).props("outlined dense type=date").classes("w-40")
                     t_in = ui.input(value=pub.strftime("%H:%M") if pub else "19:00").props("outlined dense type=time").classes("w-36")
                     if not c.selectable:
-                        d_in.set_enabled(False); t_in.set_enabled(False)
+                        d_in.set_enabled(False); t_in.set_enabled(False); ai_cb.set_enabled(False)
                         if c.queued:
                             q = datetime.fromisoformat(c.queued.publish_at).astimezone(z)
                             d_in.value, t_in.value = q.strftime("%Y-%m-%d"), q.strftime("%H:%M")
-                state["rows"][c.key] = {"c": c, "cb": cb, "date": d_in, "time": t_in, "title": title, "row": row}
+                state["rows"][c.key] = {"c": c, "cb": cb, "date": d_in, "time": t_in, "title": title, "row": row, "ai": ai_cb}
         master.value = False
         update_titles()
 
@@ -695,7 +718,7 @@ def scan_page(channel: str = ""):
                 bad.append(f"{r['c'].folder}: ngày/giờ không hợp lệ"); continue
             if dt < datetime.now(z) + timedelta(minutes=lead):
                 bad.append(f"{r['c'].folder}: giờ đăng phải sau hiện tại ít nhất {lead} phút"); continue
-            picks.append((r["c"], dt))
+            picks.append((r["c"], dt, r["ai"].value))
         if bad:
             ui.notify("\n".join(bad[:5]) + (f"\n… và {len(bad) - 5} lỗi khác" if len(bad) > 5 else ""),
                       type="negative", multi_line=True, timeout=8000); return

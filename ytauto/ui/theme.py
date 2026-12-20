@@ -39,6 +39,8 @@ CSS = """
  .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 12.5px; }
  .preview-box { background: rgba(99,102,241,.08); border: 1px dashed rgba(99,102,241,.5); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
  .log-box { background: #0B0D12 !important; color: #C9F7D5 !important; border-radius: var(--radius); }
+ .sticky-bar { background: linear-gradient(to top, #F5F6FA 70%, transparent); z-index: 5; }
+ .body--dark .sticky-bar { background: linear-gradient(to top, #0F1117 70%, transparent); }
  .pulse { animation: pulse 1.6s infinite; } @keyframes pulse { 50% { opacity: .45; } }
 </style>
 """

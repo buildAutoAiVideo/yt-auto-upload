@@ -70,7 +70,7 @@ def read_batch(src: SourceAdapter, folder: Entry, ch: ChannelCfg, min_lead_minut
         fname = str(v.get("file", "")).strip()
         it = BatchItem(res.name, fname or f"#{i}", None, None, str(v.get("title", "")).strip(),
                        str(v.get("description", "")).strip(), None,
-                       meta={k: v[k] for k in ("tags", "category_id", "made_for_kids", "privacy_status") if k in v})
+                       meta={k: v[k] for k in ("tags", "category_id", "made_for_kids", "privacy_status", "contains_synthetic_media") if k in v})
         E = it.errors.append
         # --- file video ---
         if not fname:
@@ -127,6 +127,8 @@ def read_batch(src: SourceAdapter, folder: Entry, ch: ChannelCfg, min_lead_minut
                 E("Thiếu 'made_for_kids': phải khai đúng theo nội dung, không mặc định")
         elif not isinstance(v["made_for_kids"], bool):
             E("'made_for_kids' phải là true/false")
+        if "contains_synthetic_media" in v and not isinstance(v["contains_synthetic_media"], bool):
+            E("'contains_synthetic_media' phải là true/false")
         # --- tags ---
         tags = it.meta.get("tags")
         if tags is not None and (not isinstance(tags, list) or len(",".join(map(str, tags))) > 500):

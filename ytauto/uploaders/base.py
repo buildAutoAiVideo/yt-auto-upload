@@ -15,6 +15,7 @@ class UploadRequest:
     description: str
     publish_at: datetime            # có tzinfo
     made_for_kids: bool = False
+    contains_synthetic_media: bool = False      # nội dung AI / chỉnh sửa, tổng hợp (altered or synthetic)
     category_id: str = "27"
     tags: list[str] = field(default_factory=list)
     playlist_id: Optional[str] = None
