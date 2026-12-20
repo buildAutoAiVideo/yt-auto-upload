@@ -30,7 +30,7 @@ class RunCfg(BaseModel):
     max_retries: int = 2
     scan_every_min: int = 30
     run_every_min: int = 20
-    min_lead_minutes: int = 30                 # publishAt phải cách hiện tại tối thiểu
+    min_lead_minutes: int = 10                 # publishAt phải cách hiện tại tối thiểu
 
 class TelegramCfg(BaseModel):
     bot_token: str = ""

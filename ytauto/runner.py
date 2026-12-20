@@ -96,7 +96,7 @@ class Runner:
         """Trả về True (xong), False (lỗi), 'BLOCK' (giới hạn kênh), 'QUOTA'."""
         H = lambda action, st, msg="": self.store.add_history(job.id, action, st, msg)
         pub = job.publish_dt
-        min_pub = datetime.now(timezone.utc) + timedelta(minutes=15)
+        min_pub = datetime.now(timezone.utc) + timedelta(minutes=5)   # sát giờ hơn 5 phút mới dời ngày
         if pub < min_pub:
             while pub < min_pub:
                 pub += timedelta(days=1)

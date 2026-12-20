@@ -198,7 +198,7 @@ Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đ
    - **Xếp lịch nhanh:** nhập *Từ ngày*, *Khung giờ* (ví dụ `19:00` hoặc `12:00, 19:00`) và *Cách nhau (ngày)*, rồi bấm **Áp dụng**. Tool điền giờ cho các video đã chọn theo thứ tự thư mục. Sau đó vẫn sửa tay từng dòng được.
    - Nếu `project.json` hoặc `metadata.json` có sẵn `publishAt` / `publish_at`, giờ đó được điền sẵn.
 4. Bấm **Đưa N video vào hàng đợi**.
-   - Giờ đăng phải sau thời điểm hiện tại ít nhất `min_lead_minutes` phút (mặc định 30).
+   - Giờ đăng phải sau thời điểm hiện tại ít nhất `min_lead_minutes` phút (mặc định 10).
    - Có video trùng giờ đăng thì tool cảnh báo nhưng vẫn cho thêm.
 5. Sang **Hàng đợi** kiểm tra, rồi bấm **Upload**.
 

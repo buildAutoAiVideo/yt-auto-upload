@@ -332,8 +332,8 @@ def job_dialog(job_id: int, on_change):
             if len(title.value) > 100:
                 ui.notify("Tiêu đề quá 100 ký tự", type="negative"); return
             dt = datetime.fromisoformat(f"{d_in.value}T{t_in.value}").replace(tzinfo=z)
-            if dt < datetime.now(z) + timedelta(minutes=15):
-                ui.notify("Giờ phát hành phải sau hiện tại ít nhất 15 phút", type="negative"); return
+            if dt < datetime.now(z) + timedelta(minutes=CTL.cfg().settings.run.min_lead_minutes):
+                ui.notify(f"Giờ phát hành phải sau hiện tại ít nhất {CTL.cfg().settings.run.min_lead_minutes} phút", type="negative"); return
             st.update(job_id, title=title.value.strip(), description=desc.value,
                       publish_at=dt.astimezone(ZoneInfo("UTC")).isoformat())
             st.add_history(job_id, "EDIT", "INFO", "Sửa tiêu đề/mô tả/lịch (UI)")

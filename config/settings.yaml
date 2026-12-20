@@ -25,7 +25,7 @@ run:
   max_retries: 2
   scan_every_min: 30              # daemon
   run_every_min: 20               # daemon
-  min_lead_minutes: 30
+  min_lead_minutes: 10             # giờ đăng phải cách hiện tại tối thiểu (phút)
 
 telegram:                         # tùy chọn: báo kết quả
   bot_token: ""
