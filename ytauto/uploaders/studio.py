@@ -68,7 +68,8 @@ class StudioUploader(Uploader):
             el.scroll_into_view_if_needed()
             el.click()
         except Exception as e:
-            raise SelectorError(f"Không click được '{sel}': {e}") from e
+            raise SelectorError(f"Không click được '{sel}' sau {timeout // 1000}s (URL {self._page.url}): "
+                                f"{str(e).splitlines()[0][:200]}") from e
         self._pause()
 
     def _fill_editable(self, sel: str, text: str):
@@ -121,11 +122,16 @@ class StudioUploader(Uploader):
         if "accounts.google.com" in p.url:
             raise RuntimeError("Chưa đăng nhập. Chạy: ytauto login")
         self._pause(2, 3)
+        log(f"  URL: {p.url}")
+        if req.studio_channel_id and req.studio_channel_id not in p.url:
+            log(f"  ⚠ URL không chứa channel ID {req.studio_channel_id}: tài khoản đang đăng nhập có thể không quản lý kênh này")
+        lang = (p.evaluate("document.documentElement.lang") or "").lower()
+        if lang and not lang.startswith("en"):
+            log(f"  ⚠ Studio đang ở ngôn ngữ '{lang}', nên chuyển sang English (US) để các bước sau ổn định")
 
-        # 1. mở dialog + chọn file
+        # 1. mở dialog upload: ưu tiên mở thẳng bằng URL (?d=ud), dự phòng bấm Create → Upload videos
         self._step(req, log, "Mở hộp thoại upload")
-        self._click(S.CREATE_BTN)
-        self._click(S.UPLOAD_MENU_ITEM)
+        self._open_upload_dialog(p, req, log)
         p.locator(S.FILE_INPUT).first.set_input_files(str(req.video))
         self.file_selected = True
         if req.on_stage: req.on_stage("UPLOAD", "STARTED", f"Studio: nạp file {req.video.name}")
@@ -148,8 +154,16 @@ class StudioUploader(Uploader):
 
         # 3. Next x3 → Visibility
         self._step(req, log, "Qua các bước Video elements / Checks")
-        for _ in range(3):
-            self._click(S.NEXT_BTN)
+        for i in range(3):
+            try:
+                self._click(S.NEXT_BTN, timeout=15_000)
+            except SelectorError:
+                btn = next((p.get_by_role("button", name=n).first for n in S.NEXT_NAMES
+                            if p.get_by_role("button", name=n).count()), None)
+                if not btn:
+                    raise
+                btn.click(); self._pause()
+            log(f"  Next {i + 1}/3")
 
         # 4. Schedule
         self._step(req, log, "Đặt lịch phát hành", req.publish_at.astimezone(ZoneInfo(self.cfg.settings.timezone)).strftime("%d/%m/%Y %H:%M"))
@@ -169,6 +183,32 @@ class StudioUploader(Uploader):
             try: close.click(timeout=5000)
             except Exception: pass
         return video_id
+
+    def _open_upload_dialog(self, p, req, log):
+        base = f"{STUDIO}/channel/{req.studio_channel_id}" if req.studio_channel_id else None
+        # Cách 1: URL mở sẵn hộp thoại upload
+        if base:
+            p.goto(f"{base}/videos/upload?d=ud", wait_until="domcontentloaded")
+            try:
+                p.locator(S.FILE_INPUT).first.wait_for(state="attached", timeout=20_000)
+                log("  hộp thoại upload đã mở (URL ?d=ud)")
+                return
+            except Exception:
+                log("  URL ?d=ud chưa mở được hộp thoại, thử bấm nút Create")
+        # Cách 2: bấm Create → Upload videos (selector id, rồi theo chữ hiển thị EN/VI)
+        def click_any(css, names, what):
+            for attempt in (lambda: p.locator(css).first,
+                            *[(lambda n=n: p.get_by_role("button", name=n).first) for n in names],
+                            *[(lambda n=n: p.get_by_text(n, exact=True).first) for n in names]):
+                try:
+                    el = attempt(); el.wait_for(state="visible", timeout=6000); el.click(); self._pause(); return
+                except Exception:
+                    continue
+            raise SelectorError(f"Không tìm thấy nút '{what}' trên Studio (URL {p.url}). "
+                                "Kiểm tra Studio đã chuyển sang English (US), sửa selectors.py nếu YouTube đổi giao diện")
+        click_any(S.CREATE_BTN, S.CREATE_NAMES, "Create / Tạo")
+        click_any(S.UPLOAD_MENU_ITEM, S.UPLOAD_NAMES, "Upload videos / Tải video lên")
+        p.locator(S.FILE_INPUT).first.wait_for(state="attached", timeout=20_000)
 
     def _set_altered(self, p, req: UploadRequest, log):
         """Khai báo 'Altered content' (nội dung AI / chỉnh sửa, tổng hợp)."""

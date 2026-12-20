@@ -2,7 +2,12 @@
 Playwright CSS tự xuyên shadow DOM."""
 CREATE_BTN       = "ytcp-button#create-icon, #create-icon"
 UPLOAD_MENU_ITEM = "tp-yt-paper-item#text-item-0"
-FILE_INPUT       = "ytcp-uploads-file-picker input[type=file]"
+FILE_INPUT       = "ytcp-uploads-file-picker input[type=file], ytcp-uploads-dialog input[type=file]"
+# Nhãn hiển thị (EN + VI) dùng làm dự phòng khi selector id đổi
+CREATE_NAMES     = ["Create", "Tạo"]
+UPLOAD_NAMES     = ["Upload videos", "Tải video lên"]
+NEXT_NAMES       = ["Next", "Tiếp"]
+SCHEDULE_NAMES   = ["Schedule", "Lên lịch", "Lên lịch đăng"]
 DIALOG           = "ytcp-uploads-dialog"
 TITLE_BOX        = "ytcp-social-suggestions-textbox#title-textarea #textbox"
 DESC_BOX         = "ytcp-social-suggestions-textbox#description-textarea #textbox"
