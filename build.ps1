@@ -20,9 +20,9 @@ if ($WheelOnly) { return }
 Write-Host "== EXE (PyInstaller onedir) ==" -ForegroundColor Cyan
 $ver = (& $py -c "import ytauto;print(ytauto.__version__)").Trim()
 & $py -m PyInstaller --noconfirm --clean --onedir --name ytauto `
-    --collect-all playwright --collect-submodules googleapiclient --collect-data googleapiclient `
+    --collect-all playwright --collect-all nicegui --collect-submodules googleapiclient --collect-data googleapiclient `
     --add-data "config;config" ytauto_entry.py
-Copy-Item HUONG_DAN.md, run-daemon.bat, start-coccoc-cdp.bat dist\ytauto\ -Force
+Copy-Item HUONG_DAN.md, run-daemon.bat, start-coccoc-cdp.bat, start-ui.bat dist\ytauto\ -Force
 # run-daemon cho bản exe
 "@echo off`r`ncd /d ""%~dp0""`r`nytauto.exe daemon >> logs\daemon.out.log 2>&1" | Set-Content dist\ytauto\run-daemon.bat -Encoding ASCII
 $zip = "dist\ytauto-$ver-win64.zip"

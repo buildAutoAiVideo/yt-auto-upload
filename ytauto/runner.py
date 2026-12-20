@@ -22,8 +22,8 @@ def setup_logging(cfg: Config) -> logging.Logger:
     return lg
 
 class Runner:
-    def __init__(self, cfg: Config, store: Store, echo=print):
-        self.cfg, self.store, self.echo = cfg, store, echo
+    def __init__(self, cfg: Config, store: Store, echo=print, should_stop=lambda: False):
+        self.cfg, self.store, self.echo, self.should_stop = cfg, store, echo, should_stop
         self.lg = setup_logging(cfg)
         self.uploaders: dict[str, object] = {}
         self.sources: dict[str, object] = {}
@@ -61,6 +61,8 @@ class Runner:
         limit = max_jobs or rc.max_per_run
         try:
             while done < limit:
+                if self.should_stop():
+                    self.log("⏹ Dừng theo yêu cầu"); break
                 job = self.store.next_runnable(rc.max_retries, blocked)
                 if not job:
                     break

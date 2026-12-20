@@ -1,207 +1,322 @@
-# ytauto v0.2: Tự động upload video YouTube (Studio + API)
+# ytauto: Hướng dẫn cài đặt, chạy và sử dụng (v0.3)
 
-Tool Python đọc video, thumbnail và tiêu đề từ thư mục dự án (local, G:\ của Drive for desktop, hoặc Drive API), ghép tiêu đề theo mẫu của từng kênh, lập lịch đăng, rồi upload bằng **một trong hai cách, chọn riêng cho từng kênh**:
+ytauto tự động đăng video lên YouTube từ thư mục dự án (local, ổ `G:\` của Google Drive for desktop, hoặc Google Drive API):
+- ghép tiêu đề theo mẫu riêng của từng kênh,
+- xếp lịch phát hành,
+- upload bằng **YouTube Studio (Playwright)** hoặc **YouTube Data API v3**, chọn theo từng kênh,
+- xác minh lịch đăng sau khi upload.
 
-| `uploader` | Cách làm | Khi nào dùng |
-|---|---|---|
-| `studio` | Playwright điều khiển YouTube Studio | Không cần quota hay audit. Dễ hỏng khi YouTube đổi giao diện |
-| `api` | YouTube Data API v3 | Ổn định. Khoảng 6 video/ngày/project và phải qua audit thì video mới public |
+Có **giao diện web** (`ytauto ui`) và **dòng lệnh** (`ytauto ...`). Hai cách dùng chung dữ liệu, dùng song song được.
 
 ---
 
-## 1. Cấu trúc dự án
-```
-ytauto/
-├── config/
-│   ├── settings.yaml                 # cấu hình chung
-│   └── channels/<kenh>.yaml          # mỗi kênh 1 file (mẫu: enigmas.yaml.example)
-├── ytauto/
-│   ├── cli.py                        # lệnh ytauto ...
-│   ├── config.py                     # đọc/kiểm tra YAML (Pydantic)
-│   ├── sources/                      # nguồn: local.py, gdrive.py
-│   ├── mapping.py                    # luật lấy file trong thư mục video
-│   ├── title.py                      # mẫu tiêu đề/mô tả
-│   ├── scheduler.py                  # sinh giờ đăng
-│   ├── scanner.py                    # quét nguồn → job
-│   ├── store.py                      # SQLite: job, bộ đếm tập, quota
-│   ├── runner.py                     # chạy hàng đợi, retry, giới hạn
-│   ├── uploaders/
-│   │   ├── base.py                   # interface Uploader
-│   │   ├── studio.py + selectors.py  # Playwright
-│   │   └── api.py                    # YouTube Data API v3
-│   └── google_auth.py                # OAuth dùng chung
-├── data/ytauto.db  logs/  cache/  secrets/  browser-profile/   (sinh ra khi chạy)
-├── setup.ps1  run-daemon.bat  start-coccoc-cdp.bat
-└── tests/
-```
+## Mục lục
+1. [Yêu cầu](#1-yêu-cầu)
+2. [Cài đặt](#2-cài-đặt)
+3. [Cấu hình lần đầu](#3-cấu-hình-lần-đầu)
+4. [Chạy tool](#4-chạy-tool)
+5. [Sử dụng giao diện](#5-sử-dụng-giao-diện)
+6. [Sử dụng dòng lệnh](#6-sử-dụng-dòng-lệnh)
+7. [Quy trình hằng ngày](#7-quy-trình-hằng-ngày)
+8. [Trạng thái và chống đăng trùng](#8-trạng-thái-và-chống-đăng-trùng)
+9. [Dữ liệu và sao lưu](#9-dữ-liệu-và-sao-lưu)
+10. [Build bản phát hành](#10-build-bản-phát-hành)
+11. [Xử lý sự cố](#11-xử-lý-sự-cố)
+12. [Cấu trúc mã nguồn](#12-cấu-trúc-mã-nguồn)
 
-## 2. Build và cài đặt (Windows)
+---
 
-### Cách A: Chạy từ mã nguồn (máy phát triển)
-Yêu cầu Python 3.10 trở lên (khuyên dùng 3.11/3.12, khi cài nhớ tick *Add python.exe to PATH*).
+## 1. Yêu cầu
+| Thành phần | Ghi chú |
+|---|---|
+| Windows 10/11 | Cũng chạy được trên macOS/Linux |
+| Python 3.11 hoặc 3.12 | Khi cài nhớ tick **Add python.exe to PATH** (không cần nếu dùng bản `.exe`) |
+| Google Chrome hoặc Cốc Cốc | Cho uploader `studio` |
+| Google Drive for desktop | Không bắt buộc. Nên dùng nếu video nằm trên Drive |
+| Google Cloud project + OAuth | Chỉ cần cho uploader `api` hoặc nguồn `gdrive` |
+
+## 2. Cài đặt
+
+### 2.1. Từ mã nguồn (khuyên dùng)
+```powershell
+git clone https://github.com/buildAutoAiVideo/yt-auto-upload.git D:\Work\ytauto
+cd D:\Work\ytauto
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+`setup.ps1` thực hiện các bước sau:
+1. Tạo môi trường `.venv`.
+2. Cài ytauto với đủ các phần: Studio, API, UI.
+3. Cài Chromium cho Playwright.
+4. Tạo các thư mục `config\ data\ logs\ cache\ secrets\`.
+
+Mỗi lần mở PowerShell mới, kích hoạt môi trường:
 ```powershell
 cd D:\Work\ytauto
-powershell -ExecutionPolicy Bypass -File .\setup.ps1     # tạo .venv, cài thư viện, Playwright, thư mục
-.\.venv\Scripts\Activate.ps1                            # mỗi lần mở terminal mới
-ytauto version
+.\.venv\Scripts\Activate.ps1
+ytauto version            # → ytauto 0.3.0
 ```
 
-### Cách B: Build bản phát hành
+**Cập nhật code mới:**
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1       # chạy test → wheel → exe
+git pull
+.\.venv\Scripts\pip install -e ".[all,dev]"
 ```
-Kết quả nằm trong `dist\`:
+Database tự nâng cấp schema khi mở, không cần làm gì thêm.
 
-| File | Dùng khi |
+### 2.2. Từ bản exe (máy không có Python)
+1. Giải nén `ytauto-0.3.0-win64.zip` vào `D:\Tools\ytauto`. Cách tạo gói này xem [mục 10](#10-build-bản-phát-hành).
+2. Mở PowerShell tại thư mục đó và chạy `.\ytauto.exe init`.
+3. Trong toàn bộ tài liệu này, thay `ytauto` bằng `.\ytauto.exe`.
+
+## 3. Cấu hình lần đầu
+
+### 3.1. Cấu hình chung: `config\settings.yaml`
+| Mục | Ý nghĩa |
 |---|---|
-| `ytauto-0.2.0-py3-none-any.whl` | Máy đích có Python: `pip install ytauto-0.2.0-py3-none-any.whl[all]` |
-| `ytauto-0.2.0-win64.zip` | Máy đích **không cần Python**: giải nén rồi dùng `ytauto.exe` |
+| `timezone` | `Asia/Ho_Chi_Minh`, phải trùng múi giờ trong tài khoản YouTube |
+| `browser.mode` | `persistent`: profile riêng, đăng nhập 1 lần. `cdp`: dùng Cốc Cốc đang mở |
+| `browser.channel` / `executable_path` | `chrome`, `msedge`, hoặc đường dẫn `browser.exe` của Cốc Cốc |
+| `google.client_secret` | `secrets/client_secret.json` (uploader api / nguồn gdrive) |
+| `run.gap_sec`, `max_per_run`, `max_retries` | Nhịp upload |
+| `run.scan_every_min`, `run_every_min` | Chu kỳ chế độ tự động / daemon |
+| `telegram.bot_token`, `chat_id` | Không bắt buộc, dùng để nhận thông báo |
 
-Cài bản exe trên máy khác:
-1. Giải nén vào một thư mục cố định, ví dụ `D:\Tools\ytauto`.
-2. Mở PowerShell tại thư mục đó và chạy `.\ytauto.exe init` để tạo `config\`, `data\`, `logs\`, `secrets\`.
-3. Trình duyệt:
-   - Nếu `browser.channel: chrome` (Chrome đã cài sẵn) hoặc dùng Cốc Cốc thì **không cần làm gì**.
-   - Nếu muốn dùng Chromium của Playwright: `.\ytauto.exe install-browser`.
-4. Từ đây thay mọi lệnh `ytauto` trong tài liệu bằng `.\ytauto.exe`.
+### 3.2. Thêm kênh
+Có hai cách:
+- **Bằng giao diện:** `ytauto ui` → **Kênh** → **Thêm kênh** (xem [mục 5.3](#53-kênh)).
+- **Bằng file:** copy file mẫu trong `config\channels\` thành `<ma_kenh>.yaml`:
 
-> Cập nhật phiên bản: giải nén đè (giữ nguyên `config\ data\ secrets\ browser-profile\`). DB tự nâng cấp schema khi mở.
-> Không chia sẻ thư mục `secrets\` và `browser-profile\`, vì chứa token và phiên đăng nhập.
+| File mẫu | Dùng cho cấu trúc |
+|---|---|
+| `enigmas.yaml.example` | **folder**: `[Kênh]\[Tiêu đề video]\5_final_edit, 6_thumbnail\tieu_de.txt, 2_story_script, project.json` |
+| `mummim.yaml.example` | **batch**: `[Kênh]\Batch_001\metadata.json + video + thumbnail` |
 
-## 3. Cấu hình
-
-### 3.1. Kênh
-Copy `config/channels/enigmas.yaml.example` thành `config/channels/<ten>.yaml` và sửa các mục:
-- `channel_name`, `part_label`, `title_template`: tạo tiêu đề cuối cùng, ví dụ `{channel} | {title} | {part} {n}`.
-- `source`: nguồn video
-  - `type: local`, `root: "G:/My Drive/<Tên kênh>"`: **khuyên dùng** Google Drive for desktop, không cần OAuth. Bật "Available offline" cho thư mục kênh.
-  - `type: gdrive`, `folder: <link thư mục kênh>`: dùng Drive API, video được tải về `cache/`.
-- `mapping`: luật lấy file. Mặc định khớp cấu trúc `[kênh]/[tiêu đề video]/5_final_edit, 6_thumbnail/tieu_de.txt, 2_story_script, project.json`.
-- `uploader`: `studio` hoặc `api`. Nên điền `studio_channel_id` để Studio tự chuyển đúng kênh.
-- `schedule`, `daily_limit`: lịch đăng và số video tối đa mỗi ngày.
-
-Biến dùng trong mẫu: `{channel} {title} {part} {n} {n:3} {folder} {date} {description} {meta.xxx}`.
-
-Trong `project.json`, trường `episode` sẽ ép số tập và `publishAt` sẽ ép giờ đăng.
-
-### 3.2. Uploader `studio`
-1. Đổi YouTube Studio sang **English (US)**, múi giờ tài khoản **GMT+07:00**.
-2. Chọn một trong hai chế độ trình duyệt (`settings.yaml → browser.mode`):
-   - `persistent` (mặc định): chạy `ytauto login` → đăng nhập trong cửa sổ hiện ra → nhấn Enter. Profile được lưu trong `browser-profile/`.
-   - `cdp`: đóng hết Cốc Cốc → chạy `start-coccoc-cdp.bat` → đăng nhập YouTube trên Cốc Cốc như bình thường. Tool sẽ gắn vào trình duyệt này.
-
-### 3.3. Uploader `api` / nguồn `gdrive`
-1. Google Cloud Console: bật **YouTube Data API v3** (và **Google Drive API** nếu dùng nguồn gdrive).
-2. OAuth consent screen: External, thêm Gmail vào Test users. **Chuyển sang In production** để refresh token không hết hạn sau 7 ngày.
-3. Credentials → OAuth client ID → **Desktop app** → tải về và lưu thành `secrets/client_secret.json`.
-4. Đăng nhập:
-   - `ytauto auth <kenh>`: chọn đúng kênh (Brand Account) khi Google hỏi.
-   - `ytauto auth _drive`: nếu dùng nguồn gdrive.
-5. Nộp **Audit + Quota Extension**. Chưa qua audit thì video upload bằng API bị khóa Private.
-
-### 3.4. Layout `batch` (metadata.json)
-Cho kênh chuẩn bị dữ liệu theo batch (ví dụ Mũm mĩm Audio). Mẫu cấu hình: `config/channels/mummim.yaml.example`.
+Các trường quan trọng:
+```yaml
+channel_name: Enigmas de Hispania          # → {channel}
+uploader: studio                           # studio | api
+studio_channel_id: UCxxxxxxxxxxxxxxxxxxxxxx
+layout: folder                             # folder | batch
+source: { type: local, root: "G:/My Drive/Enigmas de Hispania" }   # hoặc type: gdrive, folder: <link>
+title_template: "{channel} | {title} | {part} {n}"
+part_label: "Capítulo"
+schedule: { start: 2026-12-21, slots: ["19:00"], per_day: 1 }
+daily_limit: 3
+made_for_kids: false
 ```
-[Kênh]/Batch_001/metadata.json + audio_001.mp4 + audio_001.jpg + ...
-```
-Mỗi video trong `metadata.json`: `file, thumbnail, title, description, tags, category_id, privacy_status, made_for_kids, publish_at`.
+Biến dùng trong mẫu tiêu đề và mô tả:
 
-Validate khi `scan`. Các lỗi sau làm job chuyển sang `VALIDATION_FAILED` và **không upload**:
-- thiếu hoặc trùng file;
-- file video sai loại;
-- thumbnail không có, sai định dạng hoặc lớn hơn 2MB;
-- thiếu title hoặc description;
-- `publish_at` sai định dạng, thiếu múi giờ hoặc đã qua;
-- `privacy_status` khác `private`;
-- thiếu `made_for_kids`.
+| Biến | Ý nghĩa |
+|---|---|
+| `{channel}` | Tên kênh |
+| `{title}` | Tiêu đề gốc |
+| `{part}` | Nhãn tập |
+| `{n}` | Số tập tự tăng. `{n:3}` cho ra dạng `007` |
+| `{folder}` | Tên thư mục |
+| `{date}` | Ngày |
+| `{description}` | Mô tả |
+| `{meta.xxx}` | Trường `xxx` trong `project.json` |
 
-Sửa `metadata.json` rồi `scan` lại, batch sẽ được validate lại từ đầu.
+### 3.3. Uploader `studio`
+1. Trong YouTube Studio: **Language → English (US)**, múi giờ tài khoản **GMT+07:00**.
+2. Đăng nhập YouTube, chọn một trong hai cách:
+   - **persistent** (mặc định): chạy `ytauto login`, đăng nhập trong cửa sổ hiện ra, rồi nhấn Enter ở terminal.
+   - **cdp**: đặt `browser.mode: cdp` → đóng hết Cốc Cốc → chạy `start-coccoc-cdp.bat` → đăng nhập YouTube trên Cốc Cốc như bình thường.
+3. Không bắt buộc: chạy `ytauto auth <ma_kenh>` để tool xác minh được lịch đăng qua API.
 
-## 4. Sử dụng
+### 3.4. Uploader `api` / nguồn `gdrive`
+1. Vào [Google Cloud Console](https://console.cloud.google.com/), bật **YouTube Data API v3**. Nếu dùng nguồn gdrive thì bật thêm **Google Drive API**.
+2. **OAuth consent screen:** chọn External, thêm Gmail của bạn vào Test users. Sau đó chuyển sang **In production** để token không hết hạn sau 7 ngày.
+3. **Credentials → OAuth client ID → Desktop app**, tải file về và lưu thành `secrets\client_secret.json`.
+4. Chạy `ytauto auth <ma_kenh>` và chọn đúng kênh YouTube. Nếu dùng nguồn gdrive, chạy thêm `ytauto auth _drive`.
+5. Nộp form **YouTube API Audit + Quota Extension**. Chưa được duyệt thì video upload bằng API bị khóa Private.
+
+> Quota mặc định 10.000 unit/ngày/project, tương đương khoảng **6 video/ngày**. Quota reset khoảng 15h giờ Việt Nam.
+
+## 4. Chạy tool
+
+| Cách chạy | Lệnh | Khi nào dùng |
+|---|---|---|
+| **Giao diện** | `ytauto ui` hoặc nháy đúp `start-ui.bat` → http://localhost:8080 | Dùng hằng ngày |
+| Dòng lệnh | `ytauto scan`, `ytauto run`, … | Thao tác nhanh, viết script |
+| Chạy nền | `ytauto daemon` hoặc `run-daemon.bat` | Máy bật là tool tự chạy, không cần mở UI |
+
+**Tự chạy khi mở máy:** mở Task Scheduler → *Create Task* → Trigger **At log on** → Action chạy `D:\Work\ytauto\run-daemon.bat`.
+
+> Chỉ chọn **một** trong hai: daemon, hoặc công tắc **Tự động** trong UI. Không bật cả hai cùng lúc.
+
+Tùy chọn của `ytauto ui`: `--port 8080`, `--no-browser`. UI chỉ mở trên `127.0.0.1` và **không có đăng nhập**, nên đừng dùng `--host 0.0.0.0` trên mạng lạ.
+
+## 5. Sử dụng giao diện
+
+### 5.1. Thanh trên cùng
+| Thành phần | Chức năng |
+|---|---|
+| **Quota API** | Số unit API đã dùng hôm nay |
+| **Tự động** | Bật: quét mỗi `scan_every_min` phút, upload và sync mỗi `run_every_min` phút. Chỉ chạy khi UI đang mở |
+| **Quét** | Quét tất cả kênh đang bật, đưa video mới vào hàng đợi |
+| **Upload** | Upload các job đang chờ |
+| **Sync** | Đối soát `UPLOAD_UNKNOWN` và xác minh lịch (`SCHEDULED` / `PUBLISHED`) |
+| ⏹ | Dừng sau khi xong video đang upload. Chỉ hiện khi có tác vụ đang chạy |
+| 🌙 | Chuyển giao diện sáng/tối |
+
+Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đang chạy và thời gian đã chạy.
+
+### 5.2. Tổng quan
+- **4 thẻ thống kê:** Đang chờ / Đã lên lịch / Đã phát hành / Cần xử lý. Bấm vào thẻ để mở Hàng đợi đã lọc sẵn.
+- **Biểu đồ lịch 14 ngày tới**, chia theo kênh.
+- **Kênh hôm nay:** số video đã upload so với `daily_limit`.
+- **Sắp phát hành** và **Hoạt động gần đây**.
+
+### 5.3. Kênh
+- Mỗi kênh là một thẻ, gồm: uploader, layout, nguồn, lịch, **tiêu đề mẫu**, số tập tiếp theo, và công tắc bật/tắt kênh.
+- Nút ✏️ mở hộp thoại sửa kênh với 4 tab:
+  - **Tiêu đề:**
+    - Sửa mẫu tiêu đề, nhãn `{part}`, số tập tiếp theo `{n}`.
+    - Có các chip mẫu nhanh.
+    - Nhập *Tiêu đề thử* để **xem trước** kết quả cuối cùng, kèm số ký tự. Chữ chuyển đỏ khi chạm 100.
+    - Sửa mẫu mô tả.
+  - **Chung:** mã kênh, tên kênh, cách upload, cấu trúc nguồn, Studio channel ID, category, tags, playlist, made for kids.
+  - **Nguồn & ánh xạ:** thư mục hoặc link Drive, luật lấy file (`thư_mục/mẫu1|mẫu2`), tùy chọn batch.
+  - **Lịch:** ngày bắt đầu, khung giờ, số video/ngày, giới hạn upload/ngày.
+- Bấm **Lưu** để ghi vào `config\channels\<ma_kenh>.yaml`. Bản cũ được giữ ở `.yaml.bak`, nhưng **chú thích trong file YAML sẽ mất**.
+- Mẫu mới chỉ áp dụng cho video **quét sau khi lưu**. Video đã nằm trong hàng đợi thì sửa ở màn Hàng đợi.
+
+### 5.4. Quét nguồn
+1. Chọn kênh và số thư mục muốn xem, bấm **Xem trước**. Màn hình hiện:
+   - layout **folder**: video, thumbnail, tiêu đề gốc (lấy từ file nào), **tiêu đề cuối cùng**, mô tả, meta, và badge *"đã trong hàng đợi"* nếu video đã được quét;
+   - layout **batch**: từng video ✔/✘ kèm lỗi validate cụ thể.
+2. Bấm **Quét vào hàng đợi**.
+
+### 5.5. Hàng đợi
+- Lọc theo **trạng thái** và **kênh**, tìm theo tiêu đề, sắp xếp theo giờ phát hành.
+- **Bấm một dòng** để mở chi tiết:
+  - tab **Chi tiết**: sửa tiêu đề (≤ 100 ký tự), mô tả, **ngày và giờ phát hành** (cho các job chưa upload), xem file nguồn, link YouTube, metadata;
+  - tab **Lịch sử**: timeline từng bước SCAN → DOWNLOAD → UPLOAD → THUMBNAIL → VERIFY…;
+  - các nút xử lý:
+
+    | Trạng thái | Nút |
+    |---|---|
+    | `FAILED` | **Retry** |
+    | `PENDING` / `FAILED` / `VALIDATION_FAILED` | **Bỏ qua** |
+    | `UPLOAD_UNKNOWN` | **Đã có trên kênh…** (dán link hoặc ID video) hoặc **Chưa upload → chờ lại** |
+- Tick nhiều dòng để **Retry** hoặc **Bỏ qua** hàng loạt.
+
+### 5.6. Nhật ký
+Log thời gian thực của mọi tác vụ. Log đầy đủ nằm ở `logs\ytauto.log`. Ảnh lỗi của Studio nằm ở `logs\studio\`.
+
+## 6. Sử dụng dòng lệnh
 ```powershell
-ytauto channels                 # danh sách kênh + số tập tiếp theo
-ytauto preview enigmas -n 3     # xem trước file + tiêu đề cuối (không ghi DB)
-ytauto scan                     # quét tất cả kênh → hàng đợi
-ytauto list                     # xem hàng đợi    (-s FAILED, -c enigmas)
-ytauto edit 12 -t "Tiêu đề mới" -p "2026-12-25 19:00"   # sửa job; --skip để bỏ qua
-ytauto run                      # upload các job chờ (-c kênh, -m số lượng)
-ytauto retry --all-failed       # chạy lại job lỗi
-ytauto set-episode enigmas 20   # đặt số tập tiếp theo
-ytauto quota                    # quota API đã dùng hôm nay
-ytauto sync                     # đối soát UPLOAD_UNKNOWN + xác minh lịch (SCHEDULED/PUBLISHED)
-ytauto history 12               # lịch sử từng bước của job #12
-ytauto resolve 12 --video-id abc123DEF45 | --not-uploaded   # xử lý tay job UPLOAD_UNKNOWN
-ytauto statuses                 # giải thích trạng thái
-ytauto backup                   # sao lưu DB → data/backups/
-ytauto daemon                   # chạy nền: quét + upload theo chu kỳ
+ytauto --help                     # danh sách lệnh
+ytauto channels                   # các kênh + số tập tiếp theo
+ytauto preview <kenh> -n 3        # xem trước, không ghi gì
+ytauto scan [kenh]                # quét → hàng đợi
+ytauto list [-s FAILED] [-c kenh] # xem hàng đợi
+ytauto edit 12 -t "Tiêu đề" -p "2026-12-25 19:00"   # --skip để bỏ qua
+ytauto run [-c kenh] [-m 1]       # upload
+ytauto sync                       # đối soát + xác minh lịch
+ytauto history 12                 # lịch sử job
+ytauto retry 12 | --all-failed
+ytauto resolve 12 --video-id <ID> | --not-uploaded
+ytauto set-episode <kenh> 20
+ytauto quota | statuses | backup | version
+ytauto login | auth <kenh> | auth _drive
+ytauto ui | daemon | install-browser | init
 ```
 
-**Chạy tự động khi mở máy:** Task Scheduler → Create Task → Trigger *At log on* → Action chạy `D:\Work\ytauto\run-daemon.bat`.
+## 7. Quy trình hằng ngày
+**Lần đầu với một kênh:**
+1. Mở **Quét nguồn**, bấm *Xem trước* và kiểm tra tiêu đề.
+2. Bấm *Quét vào hàng đợi*.
+3. Mở **Hàng đợi** và kiểm tra.
+4. Chạy thử `ytauto run -m 1` trên kênh phụ.
+5. Bấm **Sync**, rồi xem *Lịch sử* của job.
 
-**Thông báo Telegram:** điền `telegram.bot_token` và `chat_id` trong `settings.yaml`.
+**Hằng ngày:**
+1. Đưa video mới vào thư mục kênh trên Drive hoặc máy.
+2. Để chế độ **Tự động** (hoặc daemon) chạy, hoặc tự bấm **Quét → Upload → Sync**.
+3. Mở **Tổng quan** và xử lý các job ở thẻ **Cần xử lý**.
 
-## 5. Vòng đời job và chống đăng trùng
+## 8. Trạng thái và chống đăng trùng
 ```
-scan → PENDING ─┬→ DOWNLOADING → UPLOADING → UPLOADED → (verify) → SCHEDULED → (tới giờ) → PUBLISHED
-VALIDATION_FAILED│                    │
-                 │                    └─ tắt ngang / lỗi không rõ → UPLOAD_UNKNOWN → (sync) → UPLOADED | PENDING
-                 └→ FAILED (retry ≤ max_retries)
+scan → PENDING → DOWNLOADING → UPLOADING → UPLOADED → (verify) → SCHEDULED → (tới giờ) → PUBLISHED
+         │                         └─ ngắt giữa chừng → UPLOAD_UNKNOWN → (sync) → UPLOADED | PENDING
+         ├→ FAILED (retry ≤ max_retries)
+VALIDATION_FAILED (batch sai dữ liệu)        SKIPPED (bỏ qua)
 ```
-- **Lưu `video_id` ngay** khi YouTube trả về, trước bước thumbnail. Job đã có `video_id` thì **không bao giờ** upload lại.
-- **API:** lưu `resumable_uri` sau chunk đầu. Lỗi hoặc restart thì **tiếp tục đúng phiên cũ** (hỏi offset bằng `Content-Range: bytes */size`), không gọi `videos.insert` mới.
-- **Tắt ngang khi đang UPLOADING** thì job sang `UPLOAD_UNKNOWN`, rồi đối soát lần lượt:
-  1. Hỏi lại phiên resumable.
-  2. Tìm trong playlist uploads của kênh: so tiêu đề và thời điểm upload, khoảng 2 unit, không dùng `search.list`.
-  3. Chỉ khi chắc chắn video chưa có trên kênh mới đưa về `PENDING`.
-- **Studio:** khi đã nạp file, Studio đã tạo bản nháp. Lỗi sau thời điểm đó → `UPLOAD_UNKNOWN`. Nếu kênh chưa có token API thì xử lý tay bằng `ytauto resolve`.
-- **Xác minh:** `videos.list` (1 unit/50 video) kiểm tra `privacyStatus=private` và `publishAt` khớp (±60s) thì mới chuyển `SCHEDULED`. Nếu private mà mất `publishAt` thì báo lỗi, thường do project chưa qua audit.
-  - Kênh `studio` muốn được xác minh thì chạy `ytauto auth <kenh>` một lần.
-- **Thumbnail lỗi** được retry độc lập, không upload lại video.
+| Trạng thái | Ý nghĩa / việc cần làm |
+|---|---|
+| PENDING | Chờ upload |
+| UPLOADED | Đã có video, chưa xác minh lịch, bấm **Sync** |
+| SCHEDULED | Lịch đã xác minh: private + `publishAt` khớp |
+| PUBLISHED | Đã public |
+| FAILED | Xem lỗi, sửa rồi **Retry** |
+| UPLOAD_UNKNOWN | Chưa rõ YouTube đã nhận video chưa, bấm **Sync**, hoặc xử lý tay trong chi tiết job |
+| VALIDATION_FAILED | Sửa `metadata.json` rồi **Quét** lại |
 
-## 6. Lưu trữ dữ liệu khi chạy trên máy
-- Toàn bộ dữ liệu nằm trong **một file SQLite**: `data/ytauto.db`. SQLite có sẵn trong Python, không cần cài server.
-  - Chế độ **WAL** cho phép vừa chạy daemon vừa gõ lệnh `list` hay `history`.
-  - Mỗi thay đổi trạng thái ghi ngay xuống đĩa, nên tắt máy đột ngột không mất trạng thái.
-- Các bảng:
+Nguyên tắc chống đăng trùng:
+- Ngay khi có `video_id`, tool lưu vào DB. Job đã có `video_id` thì **không bao giờ upload lại**.
+- **API:** tool lưu phiên resumable. Khi lỗi hoặc restart, tool **tiếp tục phiên cũ**, không tạo video mới.
+- Khi gặp `UPLOAD_UNKNOWN`, tool đối soát với playlist uploads của kênh rồi mới quyết định có upload lại hay không.
 
-  | Bảng | Nội dung |
-  |---|---|
-  | `jobs` | Mỗi video: nguồn, tiêu đề, mô tả, lịch, trạng thái, `video_id`, `resumable_uri`, lỗi, batch |
-  | `history` | Từng bước: SCAN/VALIDATE/DOWNLOAD/UPLOAD/THUMBNAIL/VERIFY/RECONCILE/PUBLISH |
-  | `counters` | Số tập tiếp theo của từng kênh |
-  | `quota_log` | Unit API đã dùng theo ngày Pacific |
-  | `daily_uploads` | Số video đã upload mỗi ngày của từng kênh |
-- **Sao lưu:** `ytauto backup` giữ 14 bản trong `data/backups/`. Daemon tự sao lưu khoảng 3h sáng. Không copy file `.db` trong lúc tool đang ghi, vì có thể ra bản lỗi.
-- **Xem dữ liệu bằng giao diện:** mở `data/ytauto.db` bằng **DB Browser for SQLite** hoặc DBeaver (nên mở chế độ chỉ đọc khi daemon đang chạy).
-- **Sau này đưa lên server:** chuyển sang PostgreSQL bằng cách đổi lớp `store.py` (SQLAlchemy). Schema giữ nguyên.
+## 9. Dữ liệu và sao lưu
+| Đường dẫn | Nội dung |
+|---|---|
+| `data\ytauto.db` | SQLite: `jobs`, `history`, `counters` (số tập), `quota_log`, `daily_uploads` |
+| `data\backups\` | Bản sao lưu: `ytauto backup`, daemon tự chạy khoảng 3h sáng, giữ 14 bản |
+| `config\` | Cấu hình chung và cấu hình kênh |
+| `secrets\` | `client_secret.json`, token OAuth. **Không chia sẻ, không commit** |
+| `browser-profile\` | Phiên đăng nhập YouTube cho Studio. **Không chia sẻ** |
+| `logs\` | `ytauto.log`, ảnh lỗi Studio |
+| `cache\` | Video tạm tải từ Drive API, tự xóa sau khi upload |
 
-## 7. Cơ chế khác
-- **Chống đăng trùng:** mỗi video có khóa `nguồn:đường dẫn:dung lượng` (UNIQUE trong SQLite).
-- **Số tập:** gán khi quét, theo thứ tự tự nhiên của tên thư mục (1, 2, 10). Bộ đếm lưu trong DB.
-- **Giờ đăng đã qua** khi tới lượt upload: tự dời sang cùng giờ ngày hôm sau.
-- **Lỗi:**
-  - Lỗi thường: FAILED, tự thử lại tối đa `max_retries` lần. Uploader studio chụp màn hình và lưu HTML vào `logs/studio/`.
-  - `DailyLimit` hoặc hết quota: job giữ PENDING, kênh đó dừng trong lượt hiện tại.
-  - Tool tắt ngang: job UPLOADING được trả về PENDING ở lần chạy sau.
-- **Quota API:** ghi nhận theo ngày giờ Pacific (reset khoảng 15h VN). Kiểm tra trước mỗi lần upload.
+Muốn xem DB, mở bằng DB Browser for SQLite hoặc DBeaver (chế độ chỉ đọc khi tool đang chạy). Đừng copy tay file `.db` khi tool đang chạy, hãy dùng `ytauto backup`.
 
-## 8. Xử lý sự cố
+## 10. Build bản phát hành
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1             # test → wheel → exe
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -WheelOnly
+```
+| Kết quả trong `dist\` | Dùng khi |
+|---|---|
+| `ytauto-0.3.0-py3-none-any.whl` | Máy đích có Python: `pip install "ytauto-0.3.0-py3-none-any.whl[all]"` |
+| `ytauto-0.3.0-win64.zip` | Máy đích không có Python. Gói gồm `ytauto.exe`, `start-ui.bat`, `run-daemon.bat` |
+
+Nếu test lỗi, build sẽ dừng. Khi lên phiên bản mới, tăng `version` trong `pyproject.toml` và `ytauto\__init__.py`.
+
+## 11. Xử lý sự cố
 | Hiện tượng | Xử lý |
 |---|---|
-| `SelectorError` / timeout trên Studio | Xem ảnh trong `logs/studio/`, sửa `ytauto/uploaders/selectors.py` |
+| `SelectorError` / timeout ở Studio | Xem ảnh trong `logs\studio\`, sửa `ytauto\uploaders\selectors.py` |
 | Kẹt ở bước Schedule | Studio chưa ở English (US), hoặc múi giờ tài khoản khác `timezone` |
-| "Chưa đăng nhập" | `ytauto login` (persistent) hoặc đăng nhập trên Cốc Cốc (cdp) |
+| "Chưa đăng nhập" | `ytauto login`, hoặc đăng nhập lại trên Cốc Cốc (cdp) |
 | `Token ... không hợp lệ` | `ytauto auth <kenh>` |
-| Video API bị khóa private | Project chưa qua audit |
-| Job `UPLOAD_UNKNOWN` | `ytauto sync`. Kênh studio không có token: kiểm tra Studio → `ytauto resolve` |
-| `VALIDATION_FAILED` | `ytauto list -s VALIDATION_FAILED`, sửa `metadata.json`, `ytauto scan` |
-| `QuotaError` | Chờ reset ~15h VN, hoặc chuyển kênh sang `uploader: studio` |
-| File trên G:\ báo lỗi đọc | Bật "Available offline" cho thư mục trong Drive for desktop |
+| Video API bị khóa private / mất `publishAt` | Project chưa qua audit |
+| `QuotaError` | Chờ reset khoảng 15h VN, hoặc chuyển kênh sang `uploader: studio` |
+| `UPLOAD_UNKNOWN` | **Sync**. Kênh studio không có token thì kiểm tra Studio rồi xử lý trong chi tiết job |
+| `VALIDATION_FAILED` | Xem lỗi trong Quét nguồn hoặc Hàng đợi, sửa `metadata.json`, rồi Quét lại |
+| File trên `G:\` báo lỗi đọc | Bật *Available offline* cho thư mục trong Drive for desktop |
+| UI báo "Đang chạy: …" | Đợi tác vụ xong, hoặc bấm ⏹ |
+| Cổng 8080 bị chiếm | `ytauto ui --port 8090` |
 
-## 9. Phát triển
-```powershell
-pytest -q                       # test lõi (mapping, tiêu đề, lịch, quét)
+## 12. Cấu trúc mã nguồn
 ```
-Muốn thêm cách upload mới thì implement `ytauto.uploaders.base.Uploader` và đăng ký trong `uploaders/__init__.py`.
+ytauto/
+├── cli.py            # lệnh dòng lệnh (Typer)
+├── config.py         # cấu hình YAML (Pydantic)
+├── sources/          # local.py, gdrive.py
+├── mapping.py        # layout folder: luật lấy file
+├── batch.py          # layout batch: đọc + validate metadata.json
+├── title.py          # mẫu tiêu đề / mô tả
+├── scheduler.py      # sinh giờ đăng
+├── scanner.py        # quét nguồn → job
+├── store.py          # SQLite: jobs, history, counters, quota
+├── runner.py         # xử lý hàng đợi, chống trùng
+├── sync.py           # đối soát + xác minh lịch
+├── youtube_api.py    # đọc YouTube API
+├── uploaders/        # studio.py + selectors.py, api.py
+└── ui/               # app.py (NiceGUI), controller.py, theme.py
+tests/                # pytest -q
+```
 
-> Tự động hóa giao diện YouTube có thể vi phạm điều khoản của YouTube. Nên test trên kênh phụ và giữ `gap_sec` / `daily_limit` hợp lý.
+> Tự động hóa giao diện YouTube Studio có thể vi phạm điều khoản của YouTube. Nên thử trên kênh phụ và giữ `gap_sec` / `daily_limit` ở mức hợp lý.

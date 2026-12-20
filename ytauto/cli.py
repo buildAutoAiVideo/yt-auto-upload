@@ -279,6 +279,13 @@ def daemon():
         except Exception as e:
             con.print(f"[red]Lỗi vòng lặp: {e}[/]"); time.sleep(60)
 
+@app.command()
+def ui(host: str = typer.Option("127.0.0.1", help="0.0.0.0 để truy cập từ máy khác trong LAN (không có đăng nhập!)"),
+       port: int = typer.Option(8080), no_browser: bool = typer.Option(False, "--no-browser")):
+    """Mở giao diện web (NiceGUI) tại http://localhost:8080."""
+    from .ui.app import run as run_ui
+    run_ui(STATE["base"], host, port, not no_browser)
+
 @app.command("install-browser")
 def install_browser(name: str = typer.Argument("chromium")):
     """Tải trình duyệt cho Playwright (không cần nếu browser.channel=chrome/msedge hoặc dùng Cốc Cốc)."""

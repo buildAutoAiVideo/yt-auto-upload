@@ -1,0 +1,637 @@
+"""ytauto Web UI (NiceGUI). Chạy: ytauto ui  → http://localhost:8080"""
+from __future__ import annotations
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import yaml
+from nicegui import app, ui
+
+from ..config import ChannelCfg
+from ..store import STATUSES
+from ..title import build_title
+from . import theme
+from .controller import Controller
+
+CTL: Controller  # gán trong run()
+NAV = [("dashboard", "Tổng quan", "/"), ("queue_music", "Hàng đợi", "/queue"), ("tv", "Kênh", "/channels"),
+       ("travel_explore", "Quét nguồn", "/scan"), ("terminal", "Nhật ký", "/logs")]
+
+# ------------------------------------------------------------------ helpers
+def tz():
+    return ZoneInfo(CTL.cfg().settings.timezone)
+
+def fmt_dt(iso: str | None, f="%d/%m %H:%M") -> str:
+    if not iso:
+        return ""
+    return datetime.fromisoformat(iso).astimezone(tz()).strftime(f)
+
+def status_badge(st: str):
+    return ui.badge(theme.STATUS_LABEL.get(st, st), color=theme.STATUS_COLOR.get(st, "grey")).props("rounded")
+
+def card(**kw):
+    return ui.card(**kw).classes("card w-full")
+
+def run_task(name, fn):
+    if not CTL.start(name, fn):
+        ui.notify(f"Đang chạy: {CTL.task}. Đợi xong hoặc bấm Dừng.", type="warning")
+    else:
+        ui.notify(f"Bắt đầu: {name}", type="info")
+
+# ------------------------------------------------------------------ layout
+def frame(active: str):
+    theme.apply()
+    dark = ui.dark_mode(app.storage.user.get("dark", False))
+
+    with ui.header(elevated=False).classes("app-header items-center px-4 py-2").style(
+            "border-bottom:1px solid rgba(16,24,40,.08)").props("bordered") as hdr:
+        ui.button(icon="menu", on_click=lambda: drawer.toggle()).props("flat round dense")
+        with ui.row().classes("items-center gap-2"):
+            ui.icon("smart_display", size="28px").classes("text-primary")
+            ui.label("ytauto").classes("text-lg font-bold")
+            ui.label("YouTube Auto Publisher").classes("muted text-sm max-sm:hidden")
+        ui.space()
+        task_chip = ui.chip("", icon="sync").props("color=primary text-color=white").classes("pulse")
+        quota_lbl = ui.label().classes("muted text-sm max-md:hidden")
+        auto = ui.switch("Tự động", value=CTL.auto, on_change=lambda e: CTL.set_auto(e.value)).props("color=primary")
+        ui.button("Quét", icon="travel_explore", on_click=lambda: run_task("Quét tất cả kênh", CTL.do_scan)).props("flat no-caps")
+        ui.button("Upload", icon="cloud_upload", on_click=lambda: run_task("Upload hàng đợi", CTL.do_run)).props("unelevated no-caps")
+        ui.button("Sync", icon="verified", on_click=lambda: run_task("Đối soát & xác minh", CTL.do_sync)).props("flat no-caps")
+        stop_btn = ui.button(icon="stop_circle", on_click=CTL.stop).props("flat round color=negative").tooltip("Dừng sau video hiện tại")
+
+        def toggle_dark():
+            app.storage.user["dark"] = not dark.value
+            dark.set_value(app.storage.user["dark"])
+        ui.button(icon="dark_mode", on_click=toggle_dark).props("flat round")
+
+    with ui.left_drawer(value=True, bordered=True).props("width=230").classes("pt-4") as drawer:
+        for icon, label, path in NAV:
+            with ui.link(target=path).classes("no-underline text-inherit"):
+                with ui.row().classes(f"nav-item items-center gap-3 px-3 py-2 {'active' if path == active else ''}"):
+                    ui.icon(icon, size="20px"); ui.label(label)
+        ui.separator().classes("my-4")
+        ver = ui.label().classes("muted text-xs px-5")
+        from .. import __version__
+        ver.text = f"v{__version__} · {CTL.base}"
+
+    def tick():
+        task_chip.visible = CTL.busy
+        stop_btn.visible = CTL.busy
+        if CTL.busy:
+            secs = int((datetime.now() - CTL.started_at).total_seconds()) if CTL.started_at else 0
+            task_chip.text = f"{CTL.task} · {secs // 60}:{secs % 60:02d}"
+        try:
+            cfg, st = CTL.cfg(), CTL.store()
+            quota_lbl.text = f"Quota API {st.quota_used():,}/{cfg.settings.google.daily_quota:,}"
+        except Exception:
+            quota_lbl.text = ""
+        auto.value = CTL.auto
+    ui.timer(1.5, tick)
+    tick()
+
+def page_title(title: str, sub: str = ""):
+    with ui.column().classes("gap-0 mb-2"):
+        ui.label(title).classes("text-2xl font-bold")
+        if sub:
+            ui.label(sub).classes("muted")
+
+# ================================================================== TỔNG QUAN
+@ui.page("/")
+def dashboard():
+    frame("/")
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-5"):
+        page_title("Tổng quan", "Tình trạng hàng đợi, lịch phát hành và hoạt động gần đây")
+        stats_row = ui.row().classes("w-full gap-4 flex-nowrap max-md:flex-wrap")
+        with ui.row().classes("w-full gap-5 flex-nowrap max-lg:flex-wrap items-stretch"):
+            with card().classes("flex-[3] min-w-0"):
+                ui.label("Lịch phát hành 14 ngày tới").classes("font-semibold")
+                chart = ui.echart({}).classes("w-full h-72")
+            with card().classes("flex-[2] min-w-0"):
+                ui.label("Kênh hôm nay").classes("font-semibold")
+                ch_box = ui.column().classes("w-full gap-3")
+        with ui.row().classes("w-full gap-5 flex-nowrap max-lg:flex-wrap items-stretch"):
+            with card().classes("flex-1 min-w-0"):
+                ui.label("Sắp phát hành").classes("font-semibold")
+                upcoming = ui.column().classes("w-full gap-1")
+            with card().classes("flex-1 min-w-0"):
+                ui.label("Hoạt động gần đây").classes("font-semibold")
+                recent = ui.column().classes("w-full gap-1")
+
+    def refresh():
+        cfg, st = CTL.cfg(), CTL.store()
+        jobs = st.list(limit=100000)
+        cnt = {}
+        for j in jobs:
+            cnt[j.status] = cnt.get(j.status, 0) + 1
+        stats_row.clear()
+        with stats_row:
+            for label, keys, icon, color in [
+                ("Đang chờ", ["PENDING"], "schedule", "amber"),
+                ("Đã lên lịch", ["SCHEDULED", "UPLOADED"], "event_available", "teal"),
+                ("Đã phát hành", ["PUBLISHED"], "public", "green"),
+                ("Cần xử lý", ["FAILED", "UPLOAD_UNKNOWN", "VALIDATION_FAILED"], "error_outline", "red")]:
+                with card().classes("flex-1 min-w-[180px] cursor-pointer").on("click", lambda k=keys: ui.navigate.to(f"/queue?status={k[0]}")):
+                    with ui.row().classes("items-center justify-between w-full"):
+                        with ui.column().classes("gap-1"):
+                            ui.label(label).classes("stat-label muted")
+                            ui.label(str(sum(cnt.get(k, 0) for k in keys))).classes("stat-value")
+                        ui.icon(icon, size="34px").classes(f"text-{color}-6")
+        # biểu đồ 14 ngày
+        z = tz(); today = datetime.now(z).date()
+        days = [today + timedelta(days=i) for i in range(14)]
+        series = {}
+        for j in jobs:
+            if j.status in ("SKIPPED", "VALIDATION_FAILED"):
+                continue
+            d = j.publish_dt.astimezone(z).date()
+            if d in days:
+                series.setdefault(j.channel, [0] * 14)[days.index(d)] += 1
+        chart.options.clear()
+        chart.options.update({
+            "tooltip": {"trigger": "axis"}, "legend": {"bottom": 0},
+            "grid": {"left": 30, "right": 10, "top": 20, "bottom": 40},
+            "xAxis": {"type": "category", "data": [d.strftime("%d/%m") for d in days]},
+            "yAxis": {"type": "value", "minInterval": 1},
+            "series": [{"name": k, "type": "bar", "stack": "a", "data": v, "barMaxWidth": 26,
+                        "itemStyle": {"borderRadius": [4, 4, 0, 0]}} for k, v in series.items()],
+            "color": ["#6366F1", "#0EA5E9", "#A855F7", "#F59E0B", "#10B981", "#EF4444"]})
+        chart.update()
+        # kênh
+        ch_box.clear()
+        with ch_box:
+            if not cfg.channels:
+                ui.label("Chưa có kênh, vào mục Kênh để tạo.").classes("muted")
+            for c in cfg.channels.values():
+                done = st.uploaded_today(c.name, datetime.now(z).date().isoformat())
+                with ui.row().classes("w-full items-center gap-3"):
+                    ui.avatar(c.channel_name[:1].upper(), color="primary", text_color="white", size="36px")
+                    with ui.column().classes("gap-0 flex-1"):
+                        ui.label(c.channel_name).classes("font-medium")
+                        ui.label(f"{c.uploader} · {c.layout} · {'bật' if c.enabled else 'tắt'}").classes("muted text-xs")
+                    ui.label(f"{done}/{c.daily_limit}").classes("text-sm")
+                ui.linear_progress(min(done / max(c.daily_limit, 1), 1), show_value=False, size="6px").props("rounded")
+        # sắp phát hành
+        now = datetime.now(timezone.utc)
+        upcoming.clear()
+        with upcoming:
+            nxt = sorted([j for j in jobs if j.publish_dt > now and j.status not in ("SKIPPED", "VALIDATION_FAILED")],
+                         key=lambda j: j.publish_at)[:8]
+            if not nxt:
+                ui.label("Không có video nào sắp phát hành").classes("muted")
+            for j in nxt:
+                with ui.row().classes("w-full items-center gap-3 py-1 no-wrap"):
+                    ui.label(fmt_dt(j.publish_at, "%d/%m\n%H:%M")).classes("mono text-center w-12 whitespace-pre-line")
+                    with ui.column().classes("gap-0 flex-1 min-w-0"):
+                        ui.label(j.title).classes("truncate font-medium w-full")
+                        ui.label(j.channel).classes("muted text-xs")
+                    status_badge(j.status)
+        # hoạt động
+        recent.clear()
+        rows = st.conn.execute("SELECT h.*, j.title FROM history h JOIN jobs j ON j.id=h.job_id ORDER BY h.id DESC LIMIT 10").fetchall()
+        with recent:
+            if not rows:
+                ui.label("Chưa có hoạt động").classes("muted")
+            for h in rows:
+                ic = {"SUCCESS": ("check_circle", "text-green-6"), "FAILED": ("cancel", "text-red-6"),
+                      "STARTED": ("play_circle", "text-blue-6")}.get(h["status"], ("info", "text-grey-6"))
+                with ui.row().classes("w-full items-center gap-2 py-1 no-wrap"):
+                    ui.icon(ic[0]).classes(ic[1])
+                    with ui.column().classes("gap-0 flex-1 min-w-0"):
+                        ui.label(f"{h['action']} · {h['title']}").classes("truncate text-sm w-full")
+                        ui.label(h["message"] or "").classes("muted text-xs truncate w-full")
+                    ui.label(fmt_dt(h["at"], "%H:%M")).classes("muted text-xs")
+
+    refresh()
+    last = {"v": CTL.version}
+    def maybe():
+        if CTL.version != last["v"]:
+            last["v"] = CTL.version; refresh()
+    ui.timer(3, maybe)
+
+# ================================================================== HÀNG ĐỢI
+COLUMNS = [
+    {"name": "id", "label": "#", "field": "id", "sortable": True, "align": "left"},
+    {"name": "channel", "label": "Kênh", "field": "channel", "sortable": True, "align": "left"},
+    {"name": "episode", "label": "Tập", "field": "episode", "sortable": True},
+    {"name": "title", "label": "Tiêu đề", "field": "title", "align": "left", "classes": "max-w-[420px] truncate",
+     "headerClasses": "w-[40%]"},
+    {"name": "publish", "label": "Phát hành", "field": "publish", "sortable": True, "align": "left"},
+    {"name": "status", "label": "Trạng thái", "field": "status", "sortable": True, "align": "left"},
+    {"name": "info", "label": "Video / Lỗi", "field": "info", "align": "left"},
+]
+
+@ui.page("/queue")
+def queue(status: str = "", channel: str = ""):
+    frame("/queue")
+    state = {"status": status or None, "channel": channel or None, "q": ""}
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-4"):
+        page_title("Hàng đợi", "Bấm vào một dòng để xem chi tiết, sửa tiêu đề/lịch, retry hoặc xem lịch sử")
+        with card():
+            with ui.row().classes("w-full items-center gap-3"):
+                cfg = CTL.cfg()
+                ui.select({None: "Tất cả trạng thái", **{k: theme.STATUS_LABEL[k] for k in STATUSES}}, value=state["status"],
+                          label="Trạng thái", on_change=lambda e: (state.update(status=e.value), refresh())).classes("w-48").props("outlined dense")
+                ui.select({None: "Tất cả kênh", **{k: k for k in cfg.channels}}, value=state["channel"], label="Kênh",
+                          on_change=lambda e: (state.update(channel=e.value), refresh())).classes("w-48").props("outlined dense")
+                ui.input(placeholder="Tìm tiêu đề…", on_change=lambda e: (state.update(q=e.value), refresh())) \
+                    .props("outlined dense clearable").classes("flex-1").props('prepend-icon=search')
+                ui.button("Retry đã chọn", icon="replay", on_click=lambda: bulk("retry")).props("flat no-caps")
+                ui.button("Bỏ qua đã chọn", icon="block", on_click=lambda: bulk("skip")).props("flat no-caps color=grey-8")
+            table = ui.table(columns=COLUMNS, rows=[], row_key="id", selection="multiple",
+                             pagination={"rowsPerPage": 20, "sortBy": "publish"}).classes("w-full").props("flat")
+            table.add_slot("body-cell-status", """
+                <q-td :props="props"><q-badge rounded :color="props.row.color" :label="props.row.status_label"/></q-td>""")
+            table.add_slot("body-cell-title", """
+                <q-td :props="props"><div class="truncate" style="max-width:420px" :title="props.value">{{ props.value }}</div>
+                <div class="muted text-xs">{{ props.row.folder }}</div></q-td>""")
+            table.add_slot("body-cell-info", """
+                <q-td :props="props"><div class="truncate" style="max-width:200px" :title="props.value">{{ props.value }}</div></q-td>""")
+            table.on("rowClick", lambda e: job_dialog(e.args[1]["id"], refresh))
+
+    def refresh():
+        st = CTL.store()
+        rows = []
+        for j in st.list(state["status"], state["channel"], limit=5000):
+            if state["q"] and state["q"].lower() not in j.title.lower():
+                continue
+            rows.append({"id": j.id, "channel": j.channel, "episode": j.episode or "", "title": j.title, "folder": j.folder,
+                         "publish": fmt_dt(j.publish_at, "%Y-%m-%d %H:%M"), "status": j.status,
+                         "status_label": theme.STATUS_LABEL.get(j.status, j.status),
+                         "color": theme.STATUS_COLOR.get(j.status, "grey"),
+                         "info": f"youtu.be/{j.video_id}" if j.video_id else (j.error or "")})
+        table.rows = rows
+        table.update()
+
+    def bulk(action):
+        sel = table.selected
+        if not sel:
+            ui.notify("Chưa chọn dòng nào", type="warning"); return
+        st = CTL.store()
+        for r in sel:
+            j = st.get(r["id"])
+            if action == "retry" and j.status in ("FAILED", "SKIPPED"):
+                st.update(j.id, status="UPLOADED" if j.video_id else "PENDING", retries=0, error=None)
+                st.add_history(j.id, "RETRY", "INFO", "UI")
+            elif action == "skip" and j.status not in ("UPLOADED", "SCHEDULED", "PUBLISHED"):
+                st.update(j.id, status="SKIPPED"); st.add_history(j.id, "EDIT", "INFO", "Bỏ qua (UI)")
+        table.selected = []
+        ui.notify(f"Đã cập nhật {len(sel)} job", type="positive"); refresh()
+
+    refresh()
+    last = {"v": CTL.version}
+    def maybe():
+        if CTL.version != last["v"]:
+            last["v"] = CTL.version; refresh()
+    ui.timer(3, maybe)
+
+def job_dialog(job_id: int, on_change):
+    st = CTL.store(); j = st.get(job_id); z = tz()
+    with ui.dialog().props("maximized=false") as dlg, ui.card().classes("card w-[860px] max-w-[95vw] p-6 gap-4"):
+        with ui.row().classes("w-full items-start justify-between no-wrap"):
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label(f"#{j.id} · {j.channel}" + (f" · tập {j.episode}" if j.episode else "")).classes("muted text-sm")
+                ui.label(j.title).classes("text-xl font-bold")
+            status_badge(j.status)
+        if j.error:
+            ui.label(j.error).classes("text-red-7 text-sm bg-red-1 rounded-lg p-2 w-full")
+        with ui.tabs().classes("w-full").props("align=left no-caps") as tabs:
+            t1 = ui.tab("Chi tiết"); t2 = ui.tab("Lịch sử")
+        with ui.tab_panels(tabs, value=t1).classes("w-full bg-transparent"):
+            with ui.tab_panel(t1).classes("p-0 gap-3"):
+                editable = j.status in ("PENDING", "FAILED", "VALIDATION_FAILED", "SKIPPED")
+                title = ui.input("Tiêu đề", value=j.title, validation={"Tối đa 100 ký tự": lambda v: len(v) <= 100}) \
+                    .props("outlined counter maxlength=100").classes("w-full")
+                desc = ui.textarea("Mô tả", value=j.description).props("outlined autogrow").classes("w-full")
+                local = j.publish_dt.astimezone(z)
+                with ui.row().classes("w-full gap-3"):
+                    d_in = ui.input("Ngày phát hành", value=local.strftime("%Y-%m-%d")).props("outlined type=date").classes("flex-1")
+                    t_in = ui.input("Giờ", value=local.strftime("%H:%M")).props("outlined type=time").classes("w-40")
+                for w in (title, desc, d_in, t_in):
+                    w.set_enabled(editable)
+                with ui.grid(columns=2).classes("w-full gap-x-6 gap-y-1 text-sm"):
+                    for k, v in [("Thư mục / batch", j.folder), ("Video", j.video_name), ("Thumbnail", j.thumb_name or "—"),
+                                 ("Tiêu đề gốc", j.raw_title), ("YouTube", f"https://youtu.be/{j.video_id}" if j.video_id else "—"),
+                                 ("Số lần thử", j.retries), ("Tạo lúc", fmt_dt(j.created_at, "%d/%m/%Y %H:%M")),
+                                 ("Xác minh lúc", fmt_dt(j.verified_at, "%d/%m/%Y %H:%M") or "—")]:
+                        ui.label(k).classes("muted")
+                        if str(v).startswith("https://"):
+                            ui.link(str(v), str(v), new_tab=True)
+                        else:
+                            ui.label(str(v)).classes("break-all")
+                if j.meta_json and j.meta_json != "{}":
+                    with ui.expansion("Metadata", icon="data_object").classes("w-full"):
+                        ui.code(json.dumps(json.loads(j.meta_json), ensure_ascii=False, indent=2), language="json").classes("w-full")
+            with ui.tab_panel(t2).classes("p-0"):
+                with ui.timeline(side="right").classes("w-full"):
+                    for h in reversed(st.history(job_id)):
+                        color = {"SUCCESS": "positive", "FAILED": "negative", "STARTED": "primary"}.get(h["status"], "grey")
+                        ui.timeline_entry(h["message"] or "", title=f"{h['action']} · {h['status']}",
+                                          subtitle=fmt_dt(h["at"], "%d/%m %H:%M:%S"), color=color)
+
+        def save():
+            if len(title.value) > 100:
+                ui.notify("Tiêu đề quá 100 ký tự", type="negative"); return
+            dt = datetime.fromisoformat(f"{d_in.value}T{t_in.value}").replace(tzinfo=z)
+            if dt < datetime.now(z) + timedelta(minutes=15):
+                ui.notify("Giờ phát hành phải sau hiện tại ít nhất 15 phút", type="negative"); return
+            st.update(job_id, title=title.value.strip(), description=desc.value,
+                      publish_at=dt.astimezone(ZoneInfo("UTC")).isoformat())
+            st.add_history(job_id, "EDIT", "INFO", "Sửa tiêu đề/mô tả/lịch (UI)")
+            ui.notify("Đã lưu", type="positive"); dlg.close(); on_change()
+
+        def act(kind):
+            if kind == "retry":
+                st.update(job_id, status="UPLOADED" if j.video_id else "PENDING", retries=0, error=None)
+            elif kind == "skip":
+                st.update(job_id, status="SKIPPED")
+            elif kind == "not_uploaded":
+                st.update(job_id, status="PENDING", video_id=None, resumable_uri=None, error=None)
+            st.add_history(job_id, "EDIT", "INFO", f"{kind} (UI)")
+            ui.notify("Đã cập nhật", type="positive"); dlg.close(); on_change()
+
+        def resolve_with_id():
+            with ui.dialog() as d2, ui.card().classes("card p-5 gap-3 w-96"):
+                ui.label("Video đã có trên kênh").classes("font-semibold")
+                vid = ui.input("Video ID (11 ký tự) hoặc link").props("outlined").classes("w-full")
+                def ok():
+                    import re
+                    m = re.search(r"([\w-]{11})(?:\?|$|&)", vid.value.strip() + "?")
+                    if not m:
+                        ui.notify("ID không hợp lệ", type="negative"); return
+                    st.update(job_id, status="UPLOADED", video_id=m.group(1), error=None)
+                    st.add_history(job_id, "RECONCILE", "SUCCESS", f"Xác nhận tay {m.group(1)} (UI)")
+                    d2.close(); dlg.close(); on_change()
+                ui.button("Xác nhận", on_click=ok).props("unelevated no-caps")
+            d2.open()
+
+        with ui.row().classes("w-full justify-end gap-2 pt-2"):
+            if j.status == "UPLOAD_UNKNOWN":
+                ui.button("Đã có trên kênh…", icon="link", on_click=resolve_with_id).props("flat no-caps")
+                ui.button("Chưa upload → chờ lại", icon="restart_alt", on_click=lambda: act("not_uploaded")).props("flat no-caps color=warning")
+            if j.status in ("FAILED", "SKIPPED"):
+                ui.button("Retry", icon="replay", on_click=lambda: act("retry")).props("flat no-caps")
+            if j.status in ("PENDING", "FAILED", "VALIDATION_FAILED"):
+                ui.button("Bỏ qua", icon="block", on_click=lambda: act("skip")).props("flat no-caps color=grey-8")
+            ui.button("Đóng", on_click=dlg.close).props("flat no-caps")
+            if j.status in ("PENDING", "FAILED", "VALIDATION_FAILED", "SKIPPED"):
+                ui.button("Lưu thay đổi", icon="save", on_click=save).props("unelevated no-caps")
+    dlg.open()
+
+# ================================================================== KÊNH
+def channel_path(name: str) -> Path:
+    return CTL.base / "config" / "channels" / f"{name}.yaml"
+
+def save_channel(ch: ChannelCfg):
+    p = channel_path(ch.name)
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    data = ch.model_dump(mode="json", exclude={"name"})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("# Sửa bằng ytauto UI (bản trước: .yaml.bak)\n" + yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+                 encoding="utf-8")
+
+@ui.page("/channels")
+def channels():
+    frame("/channels")
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-4"):
+        with ui.row().classes("w-full items-end justify-between"):
+            page_title("Kênh", "Mẫu tiêu đề, nguồn, ánh xạ file và lịch đăng của từng kênh")
+            ui.button("Thêm kênh", icon="add", on_click=lambda: channel_editor(None, render)).props("unelevated no-caps")
+        grid = ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4")
+
+    def render():
+        cfg, st = CTL.cfg(), CTL.store()
+        grid.clear()
+        with grid:
+            if not cfg.channels:
+                with card().classes("items-center p-10"):
+                    ui.icon("tv_off", size="48px").classes("muted")
+                    ui.label("Chưa có kênh nào").classes("muted")
+            for c in cfg.channels.values():
+                n = st.peek_episode(c.name, c.next_episode)
+                sample = build_title(c.title_template, {"channel": c.channel_name, "title": "Tiêu đề mẫu", "part": c.part_label,
+                                                        "n": n, "meta": {}, "folder": "", "description": "", "date": ""})
+                with card().classes("gap-3"):
+                    with ui.row().classes("w-full items-center no-wrap gap-3"):
+                        ui.avatar(c.channel_name[:1].upper(), color="primary", text_color="white")
+                        with ui.column().classes("gap-0 flex-1 min-w-0"):
+                            ui.label(c.channel_name).classes("font-semibold truncate")
+                            ui.label(c.name).classes("muted text-xs")
+                        ui.switch(value=c.enabled, on_change=lambda e, c=c: (save_channel(c.model_copy(update={"enabled": e.value})),
+                                                                             ui.notify("Đã lưu")))
+                    with ui.row().classes("gap-1"):
+                        ui.badge(c.uploader, color="indigo-5").props("outline")
+                        ui.badge(c.layout, color="cyan-7").props("outline")
+                        ui.badge(c.source.type, color="purple-5").props("outline")
+                        ui.badge(f"{','.join(c.schedule.slots)} · {c.daily_limit}/ngày", color="grey-7").props("outline")
+                    ui.label(sample).classes("preview-box text-sm w-full")
+                    with ui.row().classes("w-full justify-between items-center"):
+                        ui.label(f"Tập tiếp theo: {n}").classes("muted text-sm")
+                        with ui.row().classes("gap-1"):
+                            ui.button(icon="travel_explore", on_click=lambda c=c: ui.navigate.to(f"/scan?channel={c.name}")).props("flat round").tooltip("Quét")
+                            ui.button(icon="edit", on_click=lambda c=c: channel_editor(c, render)).props("flat round").tooltip("Sửa")
+    render()
+
+def channel_editor(ch: ChannelCfg | None, on_saved):
+    is_new = ch is None
+    ch = ch or ChannelCfg(name="kenh_moi", channel_name="Kênh mới")
+    st = CTL.store()
+    d = ch.model_dump(mode="json")
+    with ui.dialog() as dlg, ui.card().classes("card w-[980px] max-w-[96vw] p-6 gap-3"):
+        ui.label("Thêm kênh" if is_new else f"Sửa kênh · {ch.name}").classes("text-xl font-bold")
+        with ui.tabs().props("align=left no-caps").classes("w-full") as tabs:
+            tg = ui.tab("Chung"); tt = ui.tab("Tiêu đề"); ts = ui.tab("Nguồn & ánh xạ"); tl = ui.tab("Lịch")
+        with ui.tab_panels(tabs, value=tt if not is_new else tg).classes("w-full bg-transparent"):
+            with ui.tab_panel(tg).classes("p-0 gap-3"):
+                with ui.grid(columns=2).classes("w-full gap-3"):
+                    key = ui.input("Mã kênh (tên file)", value=d["name"]).props("outlined")
+                    key.set_enabled(is_new)
+                    cname = ui.input("Tên kênh  {channel}", value=d["channel_name"]).props("outlined")
+                    uploader = ui.select({"studio": "Studio (Playwright)", "api": "YouTube Data API"}, value=d["uploader"],
+                                         label="Cách upload").props("outlined")
+                    layout = ui.select({"folder": "Mỗi video 1 thư mục", "batch": "Batch + metadata.json"}, value=d["layout"],
+                                       label="Cấu trúc nguồn").props("outlined")
+                    sid = ui.input("Studio channel ID (UC…)", value=d["studio_channel_id"] or "").props("outlined")
+                    cat = ui.input("Category ID", value=d["category_id"]).props("outlined")
+                    tags = ui.input("Tags (phẩy)", value=", ".join(d["tags"])).props("outlined")
+                    playlist = ui.input("Playlist ID (API)", value=d["playlist_id"] or "").props("outlined")
+                kids = ui.switch("Nội dung dành cho trẻ em (made for kids)", value=d["made_for_kids"])
+            with ui.tab_panel(tt).classes("p-0 gap-3"):
+                with ui.row().classes("w-full gap-3"):
+                    tpl = ui.input("Mẫu tiêu đề", value=d["title_template"]).props("outlined").classes("flex-1")
+                    part = ui.input("Nhãn tập  {part}", value=d["part_label"]).props("outlined").classes("w-40")
+                    nxt = ui.number("Tập tiếp theo  {n}", value=st.peek_episode(ch.name, ch.next_episode), min=1, format="%d") \
+                        .props("outlined").classes("w-40")
+                with ui.row().classes("gap-2"):
+                    for p in ["{channel} | {title} | {part} {n}", "{title} | {part} {n}", "{title} - {part} {n:2}", "{title} #{n}", "{title}"]:
+                        ui.chip(p, on_click=lambda p=p: tpl.set_value(p)).props("outline clickable color=primary")
+                sample = ui.input("Tiêu đề thử", value="Bí ẩn thành Toledo bị lãng quên").props("outlined").classes("w-full")
+                prev = ui.label().classes("preview-box w-full")
+                ui.label("Biến: {channel} {title} {part} {n} {n:3} {folder} {date} {description} {meta.xxx} · "
+                         "quá 100 ký tự sẽ tự cắt phần {title}").classes("muted text-xs")
+                desc_tpl = ui.textarea("Mẫu mô tả", value=d["description_template"]).props("outlined autogrow").classes("w-full")
+                def upd(*_):
+                    t = build_title(tpl.value or "", {"channel": cname.value, "title": sample.value, "part": part.value,
+                                                      "n": int(nxt.value or 1), "meta": {}, "folder": "", "description": "", "date": ""})
+                    prev.text = f"{t}   ({len(t)}/100)"
+                    prev.classes(replace="preview-box w-full" + (" text-red-7" if len(t) >= 100 else ""))
+                for w in (tpl, part, nxt, sample, cname):
+                    w.on_value_change(upd)
+                upd()
+            with ui.tab_panel(ts).classes("p-0 gap-3"):
+                with ui.row().classes("w-full gap-3"):
+                    stype = ui.select({"local": "Thư mục local / G:\\", "gdrive": "Google Drive API"}, value=d["source"]["type"],
+                                      label="Nguồn").props("outlined").classes("w-56")
+                    sroot = ui.input("Thư mục / link Drive", value=d["source"]["root"] or d["source"]["folder"] or "") \
+                        .props("outlined").classes("flex-1")
+                ui.label("Ánh xạ file (layout folder) · cú pháp: thư_mục/mẫu1|mẫu2").classes("font-medium mt-2")
+                maps = {k: ui.input(k, value=v).props("outlined dense").classes("w-full") for k, v in d["mapping"].items()}
+                ui.label("Batch (layout batch)").classes("font-medium mt-2")
+                with ui.row().classes("w-full gap-4 items-center"):
+                    bfile = ui.input("File metadata", value=d["batch"]["metadata_file"]).props("outlined dense")
+                    breq = ui.switch("Bắt buộc publish_at", value=d["batch"]["require_publish_at"])
+                    bkid = ui.switch("Bắt buộc made_for_kids", value=d["batch"]["require_made_for_kids"])
+            with ui.tab_panel(tl).classes("p-0 gap-3"):
+                with ui.row().classes("w-full gap-3"):
+                    start = ui.input("Bắt đầu từ", value=d["schedule"]["start"]).props("outlined type=date")
+                    slots = ui.input("Khung giờ (phẩy)", value=", ".join(d["schedule"]["slots"])).props("outlined")
+                    per = ui.number("Video/ngày (lịch)", value=d["schedule"]["per_day"], min=1, format="%d").props("outlined")
+                    lim = ui.number("Upload tối đa/ngày", value=d["daily_limit"], min=1, format="%d").props("outlined")
+
+        def save():
+            try:
+                src = {"type": stype.value, "root": sroot.value if stype.value == "local" else None,
+                       "folder": sroot.value if stype.value == "gdrive" else None}
+                new = ChannelCfg(
+                    name=key.value.strip(), channel_name=cname.value.strip(), uploader=uploader.value, layout=layout.value,
+                    studio_channel_id=sid.value.strip() or None, source=src, mapping={k: w.value for k, w in maps.items()},
+                    batch={"metadata_file": bfile.value, "require_publish_at": breq.value, "require_made_for_kids": bkid.value,
+                           "thumb_max_mb": d["batch"]["thumb_max_mb"]},
+                    title_template=tpl.value, description_template=desc_tpl.value, part_label=part.value,
+                    next_episode=int(nxt.value or 1),
+                    schedule={"start": start.value, "slots": slots.value, "per_day": int(per.value or 1)},
+                    made_for_kids=kids.value, category_id=cat.value, tags=[t.strip() for t in tags.value.split(",") if t.strip()],
+                    playlist_id=playlist.value.strip() or None, daily_limit=int(lim.value or 1), enabled=ch.enabled)
+            except Exception as e:
+                ui.notify(f"Dữ liệu không hợp lệ: {e}", type="negative", multi_line=True); return
+            if is_new and channel_path(new.name).exists():
+                ui.notify("Mã kênh đã tồn tại", type="negative"); return
+            save_channel(new)
+            st.set_episode(new.name, int(nxt.value or 1))
+            ui.notify("Đã lưu kênh", type="positive"); dlg.close(); on_saved()
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Hủy", on_click=dlg.close).props("flat no-caps")
+            ui.button("Lưu", icon="save", on_click=save).props("unelevated no-caps")
+    dlg.open()
+
+# ================================================================== QUÉT
+@ui.page("/scan")
+def scan_page(channel: str = ""):
+    frame("/scan")
+    cfg = CTL.cfg()
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-4"):
+        page_title("Quét nguồn", "Xem trước file và tiêu đề cuối cùng trước khi đưa vào hàng đợi")
+        with card():
+            with ui.row().classes("w-full items-center gap-3"):
+                sel = ui.select({k: f"{c.channel_name} ({k})" for k, c in cfg.channels.items()},
+                                value=channel or next(iter(cfg.channels), None), label="Kênh").props("outlined dense").classes("w-80")
+                lim = ui.number("Số thư mục xem trước", value=5, min=1, max=100, format="%d").props("outlined dense").classes("w-48")
+                ui.button("Xem trước", icon="visibility", on_click=lambda: do_preview()).props("flat no-caps")
+                ui.button("Quét vào hàng đợi", icon="playlist_add", on_click=lambda: run_task(f"Quét {sel.value}",
+                          lambda: CTL.do_scan(sel.value))).props("unelevated no-caps")
+        out = ui.column().classes("w-full gap-3")
+
+    async def do_preview():
+        from nicegui import run as nrun
+        from ..scanner import preview
+        out.clear()
+        with out:
+            sp = ui.spinner(size="lg")
+        try:
+            c = CTL.cfg(); ch = c.channel(sel.value)
+            res = await nrun.io_bound(preview, c, ch, int(lim.value or 5))
+        except Exception as e:
+            out.clear()
+            with out:
+                ui.label(f"Lỗi: {e}").classes("text-red-7")
+            return
+        out.clear()
+        with out:
+            if not res:
+                ui.label("Không thấy thư mục nào").classes("muted")
+            if ch.layout == "batch":
+                for b in res:
+                    with card():
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("inventory_2").classes("text-primary")
+                            ui.label(f"{b.name}").classes("font-semibold")
+                            ui.badge(f"{len(b.items)} video", color="grey-7").props("outline")
+                        for e in b.errors:
+                            ui.label(f"✖ {e}").classes("text-red-7 text-sm")
+                        for it in b.items:
+                            with ui.row().classes("w-full items-start gap-3 no-wrap py-1"):
+                                ui.icon("check_circle" if not it.errors else "cancel").classes(
+                                    "text-green-6" if not it.errors else "text-red-6")
+                                with ui.column().classes("gap-0 flex-1"):
+                                    ui.label(it.title or it.file).classes("font-medium")
+                                    ui.label(f"{it.file} · thumb: {it.thumb.name if it.thumb else '—'} · "
+                                             f"{it.publish_at.astimezone(tz()).strftime('%d/%m %H:%M') if it.publish_at else '—'}").classes("muted text-xs")
+                                    for e in it.errors:
+                                        ui.label(e).classes("text-red-7 text-xs")
+                                    for w in it.warnings:
+                                        ui.label(w).classes("text-amber-8 text-xs")
+            else:
+                from ..sources import make_source
+                src, stq = make_source(CTL.cfg(), ch), CTL.store()
+                for col, title in res:
+                    queued = stq.by_key(src.key_for(col.video, col.folder)) if col.video else None
+                    with card().classes("gap-2"):
+                        with ui.row().classes("items-center gap-2 w-full no-wrap"):
+                            ui.icon("folder").classes("text-amber-7")
+                            ui.label(col.folder.name).classes("font-semibold flex-1 truncate")
+                            if queued:
+                                ui.badge(f"đã trong hàng đợi #{queued.id} · {theme.STATUS_LABEL.get(queued.status)}", color="teal-6")
+                                title = queued.title
+                            for m in col.missing:
+                                ui.badge(f"thiếu {m}", color="red-6")
+                        ui.label(f"{title}   ({len(title)}/100)").classes("preview-box text-sm w-full")
+                        with ui.grid(columns=2).classes("gap-x-6 text-sm"):
+                            for k, v in [("Video", col.video.name if col.video else "✖ không thấy"),
+                                         ("Thumbnail", col.thumb.name if col.thumb else "—"),
+                                         (f"Tiêu đề gốc ({col.title_source})", col.title),
+                                         ("Mô tả", (col.description[:120] + "…") if len(col.description) > 120 else (col.description or "—")),
+                                         ("Meta", ", ".join(col.meta) or "—")]:
+                                ui.label(k).classes("muted"); ui.label(v).classes("break-all")
+    if channel:
+        ui.timer(0.1, do_preview, once=True)
+
+# ================================================================== NHẬT KÝ
+@ui.page("/logs")
+def logs_page():
+    frame("/logs")
+    with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-4"):
+        with ui.row().classes("w-full items-end justify-between"):
+            page_title("Nhật ký", "Log thời gian thực của các tác vụ (file đầy đủ: logs/ytauto.log)")
+            ui.button("Xóa màn hình", icon="delete_sweep", on_click=lambda: (CTL.logs.clear(), lg.clear())).props("flat no-caps")
+        lg = ui.log(max_lines=3000).classes("log-box mono w-full h-[70vh] p-3")
+    shown = {"n": 0}
+    for t, m in list(CTL.logs):
+        lg.push(f"{t}  {m}")
+    shown["n"] = len(CTL.logs)
+    def pull():
+        cur = list(CTL.logs)
+        if len(cur) < shown["n"]:
+            shown["n"] = 0
+        for t, m in cur[shown["n"]:]:
+            lg.push(f"{t}  {m}")
+        shown["n"] = len(cur)
+    ui.timer(1, pull)
+
+# ================================================================== RUN
+def run(base: Path, host: str = "127.0.0.1", port: int = 8080, open_browser: bool = True):
+    global CTL
+    CTL = Controller(base.resolve())
+    CTL.log(f"ytauto UI khởi động · {CTL.base}")
+    ui.run(host=host, port=port, title="ytauto", favicon="🎬", show=open_browser, reload=False,
+           storage_secret="ytauto-local-ui", language="vi")
