@@ -78,11 +78,13 @@ def diagnose(svc, video_id: str | None) -> list[tuple[str, str, str]]:
     c = ch[0]; st = c.get("status", {})
     out.append(("info", "Kênh của token", f"{c['snippet']['title']} ({c['id']})"))
     lu = st.get("longUploadsStatus")
-    if lu == "allowed":
-        out.append(("ok", "Xác minh SĐT", "Đã xác minh (được đặt thumbnail, video > 15 phút)"))
+    if lu == "disallowed":
+        out.append(("error", "Tính năng kênh", "longUploadsStatus=disallowed: kênh bị hạn chế tính năng (video dài, thumbnail). "
+                    "Xem Studio → Cài đặt → Kênh → Điều kiện sử dụng tính năng"))
     else:
-        out.append(("error", "Xác minh SĐT", f"longUploadsStatus={lu}: kênh CHƯA xác minh số điện thoại → "
-                    "không đặt được thumbnail (lỗi forbidden), không đăng video > 15 phút. Vào youtube.com/verify"))
+        # API không phản ánh chính xác cấp 'tính năng bậc trung' → chỉ báo thông tin, không kết luận
+        out.append(("info", "Tính năng kênh", f"longUploadsStatus={lu}. API không cho biết chắc kênh đã bật tính năng bậc trung "
+                    "(thumbnail tùy chỉnh) hay chưa → xem Studio → Cài đặt → Kênh → Điều kiện sử dụng tính năng"))
     if not video_id:
         return out
     # 2. video theo id
@@ -110,8 +112,10 @@ def diagnose(svc, video_id: str | None) -> list[tuple[str, str, str]]:
         except Exception:
             pass
         if found:
-            out.append(("warn", "Video", "Có trong danh sách uploads của kênh nhưng videos.list không trả về: "
-                        "video đang bị YouTube giữ lại / xử lý. Kiểm tra Studio → Content"))
+            out.append(("error", "Video", "Có trong danh sách uploads của kênh nhưng token KHÔNG đọc/sửa được video. "
+                        "Thường do project Google Cloud CHƯA QUA AUDIT YouTube API: video bị khóa Private, không hẹn giờ được, "
+                        "đặt thumbnail bị 'forbidden'. Xử lý: chuyển kênh sang uploader Studio, hoặc nộp form "
+                        "'YouTube API Services – Audit and Quota Extension'. Kiểm tra Studio → Nội dung (biểu tượng khóa)"))
         else:
             out.append(("error", "Video", f"Không còn trên kênh {c['snippet']['title']}: YouTube đã xóa hoặc từ chối video "
                         "(trùng lặp, bản quyền, vi phạm chính sách, hoặc tài khoản/project bị hạn chế). "

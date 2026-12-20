@@ -157,8 +157,8 @@ class ApiUploader(Uploader):
             except HttpError as e:
                 msg = self._reason(e) or str(e.resp.status)
                 if msg == "forbidden" or e.resp.status == 403:
-                    msg = ("forbidden: kênh chưa xác minh số điện thoại (youtube.com/verify) hoặc thiếu quyền đặt thumbnail. "
-                           "Video vẫn đã upload")
+                    msg = ("forbidden: không sửa được video. Thường do project API chưa qua audit (video bị khóa Private), "
+                           "hoặc kênh chưa bật tính năng bậc trung. Video vẫn đã upload, bấm 'Chẩn đoán YouTube'")
                 if e.resp.status in RETRY_STATUS and i < 2:
                     time.sleep(5 * (i + 1)); continue
                 stage("THUMBNAIL", "FAILED", msg); log(f"  ⚠ thumbnail lỗi ({msg}), video vẫn đã upload")
