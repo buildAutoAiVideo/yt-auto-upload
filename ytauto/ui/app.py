@@ -484,6 +484,7 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                                       label="Nguồn").props("outlined").classes("w-56")
                     sroot = ui.input("Thư mục / link Drive", value=d["source"]["root"] or d["source"]["folder"] or "") \
                         .props("outlined").classes("flex-1")
+                    sroot.on_value_change(lambda e: stype.set_value("gdrive") if "drive.google.com" in (e.value or "") else None)
                 ui.label("Ánh xạ file (layout folder) · cú pháp: thư_mục/mẫu1|mẫu2").classes("font-medium mt-2")
                 maps = {k: ui.input(k, value=v).props("outlined dense").classes("w-full") for k, v in d["mapping"].items()}
                 ui.label("Batch (layout batch)").classes("font-medium mt-2")

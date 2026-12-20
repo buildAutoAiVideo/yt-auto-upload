@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ---------------- settings chung ----------------
 class BrowserCfg(BaseModel):
@@ -51,6 +51,14 @@ class SourceCfg(BaseModel):
     type: Literal["local", "gdrive"] = "local"
     root: Optional[str] = None                 # local: thư mục kênh (kể cả G:\ của Drive for desktop)
     folder: Optional[str] = None               # gdrive: link hoặc ID thư mục kênh
+
+    @model_validator(mode="after")
+    def _auto_detect_drive(self):
+        """Dán link Drive vào root mà quên đổi type → tự chuyển sang gdrive."""
+        r = (self.root or "").replace("\\", "/")
+        if "drive.google.com" in r:
+            self.type, self.folder, self.root = "gdrive", r.replace("https:/d", "https://d"), None
+        return self
 
 class MappingCfg(BaseModel):
     video: str = "5_final_edit/*.mp4|*.mov|*.mkv|*.webm"
