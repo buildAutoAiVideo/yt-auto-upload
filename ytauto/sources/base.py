@@ -25,6 +25,14 @@ class SourceAdapter(ABC):
     @abstractmethod
     def materialize(self, ref: str, name: str, progress=None) -> Path:
         """Trả về file trên đĩa để upload (gdrive: tải về cache)."""
+    def info(self, ref: str) -> dict:
+        """Thông tin file mà không tải về: {exists, size, mime, name, width?, height?, error?}."""
+        raise NotImplementedError
+
+    def read_bytes(self, ref: str, max_bytes: int = 3 * 1024 * 1024) -> bytes:
+        """Đọc file nhỏ (thumbnail) để kiểm tra / xem trước."""
+        raise NotImplementedError
+
     def cleanup(self, ref: str) -> None:
         """Xóa file tạm sau khi upload xong (local: không làm gì)."""
 

@@ -14,6 +14,34 @@ from . import theme
 from .controller import Controller
 from ..progress import TRACKER, fmt_secs
 
+CHECKS: dict[int, object] = {}       # job_id → preflight.Report gần nhất
+LV_ICON = {"ok": ("check_circle", "text-green-6"), "warn": ("warning", "text-amber-8"), "error": ("cancel", "text-red-6")}
+
+def run_checks(job_ids: list[int]) -> str:
+    """Chạy kiểm tra cho nhiều job (luồng nền), mỗi kênh mở nguồn 1 lần."""
+    from ..preflight import check_job
+    from ..sources import make_source
+    cfg, st = CTL.cfg(), CTL.store()
+    srcs, n_err, n_warn = {}, 0, 0
+    for jid in job_ids:
+        j = st.get(jid)
+        if not j:
+            continue
+        ch = cfg.channels.get(j.channel)
+        try:
+            if ch and ch.name not in srcs:
+                srcs[ch.name] = make_source(cfg, ch)
+            rep = check_job(cfg, j, srcs.get(ch.name) if ch else None, with_thumb_bytes=False)
+        except Exception as e:
+            from ..preflight import Report
+            rep = Report(jid); rep.add("Nguồn", "error", str(e))
+        CHECKS[jid] = rep
+        n_err += rep.level == "error"; n_warn += rep.level == "warn"
+        if rep.errors:
+            CTL.log(f"🔎 #{jid} lỗi: " + " | ".join(rep.errors))
+    CTL.version += 1
+    return f"{len(job_ids)} job · {n_err} lỗi · {n_warn} cảnh báo"
+
 CTL: Controller  # gán trong run()
 NAV = [("dashboard", "Tổng quan", "/"), ("queue_music", "Hàng đợi", "/queue"), ("tv", "Kênh", "/channels"),
        ("playlist_add_check", "Quét nguồn", "/scan"), ("terminal", "Nhật ký", "/logs")]
@@ -264,6 +292,7 @@ COLUMNS = [
      "headerClasses": "w-[40%]"},
     {"name": "publish", "label": "Phát hành", "field": "publish", "sortable": True, "align": "left"},
     {"name": "status", "label": "Trạng thái", "field": "status", "sortable": True, "align": "left"},
+    {"name": "check", "label": "Kiểm tra", "field": "check", "align": "center"},
     {"name": "info", "label": "Video / Lỗi", "field": "info", "align": "left"},
 ]
 
@@ -284,15 +313,20 @@ def queue(status: str = "", channel: str = ""):
                     .props("outlined dense clearable").classes("flex-1").props('prepend-icon=search')
                 ui.button("Retry đã chọn", icon="replay", on_click=lambda: bulk("retry")).props("flat no-caps")
                 ui.button("Bỏ qua đã chọn", icon="block", on_click=lambda: bulk("skip")).props("flat no-caps color=grey-8")
+                ui.button("Kiểm tra", icon="fact_check", on_click=lambda: check_rows()).props("unelevated no-caps") \
+                    .tooltip("Kiểm tra video, thumbnail, tiêu đề, mô tả, giờ đăng, đăng nhập cho các dòng đã chọn (hoặc mọi job chờ/lỗi)")
             table = ui.table(columns=COLUMNS, rows=[], row_key="id", selection="multiple",
                              pagination={"rowsPerPage": 20, "sortBy": "publish"}).classes("w-full").props("flat")
             table.add_slot("body-cell-status", """
                 <q-td :props="props"><q-badge rounded :color="props.row.color" :label="props.row.status_label"/></q-td>""")
             table.add_slot("body-cell-title", """
-                <q-td :props="props"><div class="truncate" style="max-width:420px" :title="props.value">{{ props.value }}</div>
+                <q-td :props="props"><div class="truncate" style="max-width:340px" :title="props.value">{{ props.value }}</div>
                 <div class="muted text-xs">{{ props.row.folder }}</div></q-td>""")
             table.add_slot("body-cell-info", """
                 <q-td :props="props"><div class="truncate" style="max-width:200px" :title="props.value">{{ props.value }}</div></q-td>""")
+            table.add_slot("body-cell-check", """
+                <q-td :props="props" class="text-center"><span style="font-size:16px">{{ props.value }}</span>
+                <q-tooltip v-if="props.row.check_tip" max-width="480px">{{ props.row.check_tip }}</q-tooltip></q-td>""")
             table.on("rowClick", lambda e: job_dialog(e.args[1]["id"], refresh))
 
     def refresh():
@@ -305,6 +339,9 @@ def queue(status: str = "", channel: str = ""):
                          "publish": fmt_dt(j.publish_at, "%Y-%m-%d %H:%M"), "status": j.status,
                          "status_label": theme.STATUS_LABEL.get(j.status, j.status),
                          "color": theme.STATUS_COLOR.get(j.status, "grey"),
+                         "check": {"ok": "✅", "warn": "⚠️", "error": "❌"}.get(getattr(CHECKS.get(j.id), "level", ""), "—"),
+                         "check_tip": " | ".join(f"{c.group}: {c.message}" for c in CHECKS[j.id].checks if c.level != "ok")
+                                      if j.id in CHECKS else "Chưa kiểm tra",
                          "info": (f"⏳ {TRACKER.jobs[j.id].summary()}" if j.id in TRACKER.jobs
                                   else f"youtu.be/{j.video_id}" if j.video_id
                                   else "⚠ quá giờ đăng, sẽ dời sang ngày mai" if j.status == "PENDING"
@@ -312,6 +349,13 @@ def queue(status: str = "", channel: str = ""):
                                   else (j.error or ""))})
         table.rows = rows
         table.update()
+
+    def check_rows():
+        ids = [r["id"] for r in table.selected] or [j.id for j in CTL.store().list(limit=5000)
+                                                    if j.status in ("PENDING", "FAILED", "UPLOAD_UNKNOWN")]
+        if not ids:
+            ui.notify("Không có job nào để kiểm tra", type="warning"); return
+        run_task(f"Kiểm tra {len(ids)} job", lambda: run_checks(ids))
 
     def bulk(action):
         sel = table.selected
@@ -345,7 +389,12 @@ def job_dialog(job_id: int, on_change):
                 ui.label(j.title).classes("text-xl font-bold")
             status_badge(j.status)
         if j.error:
-            ui.label(j.error).classes("text-red-7 text-sm bg-red-1 rounded-lg p-2 w-full")
+            with ui.row().classes("w-full items-start no-wrap gap-2 bg-red-1 rounded-lg p-2"):
+                ui.icon("error").classes("text-red-7 mt-0.5")
+                ui.label(j.error).classes("text-red-9 text-sm flex-1 break-all").style("white-space:pre-wrap")
+                ui.button(icon="content_copy", on_click=lambda: (ui.clipboard.write(f"#{j.id} {j.status}\n{j.error}"),
+                                                                 ui.notify("Đã copy lỗi"))).props("flat round dense size=sm") \
+                    .tooltip("Copy lỗi")
         live = ui.column().classes("w-full gap-1")
         def upd_live():
             live.clear()
@@ -360,8 +409,60 @@ def job_dialog(job_id: int, on_change):
                 ui.label(pr.summary()).classes("text-sm")
         upd_live(); ui.timer(1.5, upd_live)
         with ui.tabs().classes("w-full").props("align=left no-caps") as tabs:
-            t1 = ui.tab("Chi tiết"); t2 = ui.tab("Lịch sử")
-        with ui.tab_panels(tabs, value=t1).classes("w-full bg-transparent"):
+            t0 = ui.tab("Kiểm tra"); t1 = ui.tab("Chi tiết"); t2 = ui.tab("Lịch sử")
+        with ui.tab_panels(tabs, value=t0).classes("w-full bg-transparent"):
+            with ui.tab_panel(t0).classes("p-0 gap-3"):
+                chk_box = ui.column().classes("w-full gap-3")
+
+                async def do_check():
+                    from nicegui import run as nrun
+                    from ..preflight import check_job
+                    chk_box.clear()
+                    with chk_box:
+                        with ui.row().classes("items-center gap-2"):
+                            ui.spinner(); ui.label("Đang kiểm tra video, thumbnail, tiêu đề…").classes("muted")
+                    try:
+                        rep = await nrun.io_bound(check_job, CTL.cfg(), CTL.store().get(job_id))
+                    except Exception as e:
+                        chk_box.clear()
+                        with chk_box:
+                            ui.label(f"Không kiểm tra được: {e}").classes("text-red-7")
+                        return
+                    CHECKS[job_id] = rep
+                    chk_box.clear()
+                    with chk_box:
+                        with ui.row().classes("w-full gap-4 no-wrap items-start max-sm:flex-wrap"):
+                            with ui.column().classes("gap-1 w-[320px] shrink-0"):
+                                if rep.thumb_bytes:
+                                    import base64
+                                    ui.image(f"data:{rep.thumb_mime};base64,{base64.b64encode(rep.thumb_bytes).decode()}") \
+                                        .classes("w-[320px] rounded-lg border").style("aspect-ratio:16/9;object-fit:cover")
+                                else:
+                                    with ui.element("div").classes("w-[320px] rounded-lg border flex items-center justify-center muted") \
+                                            .style("aspect-ratio:16/9"):
+                                        ui.label("Không có thumbnail")
+                                ui.label("Xem trước thumbnail (tỉ lệ 16:9)").classes("muted text-xs")
+                            with ui.column().classes("gap-1 flex-1 min-w-0"):
+                                cur = CTL.store().get(job_id)
+                                ui.label(cur.title).classes("font-semibold text-lg break-words")
+                                ui.label(f"{len(cur.title)}/100 ký tự · mô tả {len(cur.description.encode())}/5000 byte").classes("muted text-xs")
+                                lvl = rep.level
+                                badge = {"ok": ("Sẵn sàng upload", "positive"), "warn": ("Upload được, có cảnh báo", "warning"),
+                                         "error": ("Có lỗi: sẽ KHÔNG upload", "negative")}[lvl]
+                                ui.badge(badge[0], color=badge[1]).classes("text-sm mt-1")
+                        with ui.column().classes("w-full gap-0"):
+                            for c in rep.checks:
+                                ic, col = LV_ICON[c.level]
+                                with ui.row().classes("w-full items-start no-wrap gap-2 py-1").style("border-bottom:1px solid rgba(128,128,128,.12)"):
+                                    ui.icon(ic).classes(col + " mt-0.5")
+                                    ui.label(c.group).classes("font-medium w-24 shrink-0")
+                                    ui.label(c.message).classes("text-sm flex-1 break-all")
+                        with ui.row().classes("gap-2"):
+                            ui.button("Kiểm tra lại", icon="refresh", on_click=do_check).props("flat no-caps")
+                            ui.button("Copy kết quả", icon="content_copy", on_click=lambda: (ui.clipboard.write(
+                                f"#{job_id} {cur.title}\n" + "\n".join(f"[{c.level}] {c.group}: {c.message}" for c in rep.checks)
+                                + (f"\nLỗi gần nhất: {cur.error}" if cur.error else "")), ui.notify("Đã copy"))).props("flat no-caps")
+                ui.timer(0.1, do_check, once=True)
             with ui.tab_panel(t1).classes("p-0 gap-3"):
                 editable = j.status in ("PENDING", "FAILED", "VALIDATION_FAILED", "SKIPPED")
                 title = ui.input("Tiêu đề", value=j.title, validation={"Tối đa 100 ký tự": lambda v: len(v) <= 100}) \

@@ -45,6 +45,21 @@ class LocalSource(SourceAdapter):
                 continue
         return raw.decode("utf-8", "replace")
 
+    def info(self, ref: str) -> dict:
+        p = Path(ref)
+        if not p.exists():
+            return {"exists": False, "error": f"Không còn file: {p}"}
+        try:
+            with open(p, "rb") as f:
+                f.read(1)                                   # thử đọc: Drive for desktop chưa tải offline sẽ lỗi
+        except OSError as e:
+            return {"exists": True, "readable": False, "size": p.stat().st_size, "name": p.name, "error": f"Không đọc được: {e}"}
+        return {"exists": True, "readable": True, "size": p.stat().st_size, "name": p.name, "mime": None}
+
+    def read_bytes(self, ref: str, max_bytes: int = 3 * 1024 * 1024) -> bytes:
+        with open(ref, "rb") as f:
+            return f.read(max_bytes)
+
     def materialize(self, ref: str, name: str, progress=None) -> Path:
         p = Path(ref)
         if not p.exists():

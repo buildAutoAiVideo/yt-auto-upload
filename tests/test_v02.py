@@ -108,4 +108,4 @@ def test_runner_never_duplicates(tmp_path, monkeypatch, mode, status, vid):
         runner_mod.Runner(cfg, st, echo=lambda *_: None).run()
         assert fake.calls == 1
     actions = [h["action"] for h in st.history(j.id)]
-    assert actions[:3] == ["VALIDATE", "DOWNLOAD", "DOWNLOAD"]
+    assert actions[:4] == ["VALIDATE", "PREFLIGHT", "DOWNLOAD", "DOWNLOAD"]

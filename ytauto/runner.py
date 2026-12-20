@@ -122,6 +122,23 @@ class Runner:
         t_job = time.time()
         meta = job.meta
         src = self._source(ch)
+        # ---- KIỂM TRA TRƯỚC ----
+        from .preflight import check_job
+        try:
+            rep = check_job(self.cfg, job, src, with_thumb_bytes=False)
+            if rep.errors:
+                err = "Kiểm tra trước: " + " | ".join(rep.errors)
+                self.store.update(job.id, status="FAILED", error=err[:500], retries=job.retries + 1)
+                H("PREFLIGHT", "FAILED", " | ".join(rep.errors))
+                self.log(f"❌ #{job.id} không upload vì: " + " | ".join(rep.errors))
+                TRACKER.finish(job.id)
+                return False
+            warns = [f"{c.group}: {c.message}" for c in rep.checks if c.level == "warn"]
+            H("PREFLIGHT", "SUCCESS", ("Cảnh báo: " + " | ".join(warns)) if warns else "OK")
+            for w in warns:
+                self.log(f"  ⚠ {w}")
+        except Exception as e:
+            self.log(f"  ⚠ không chạy được bước kiểm tra trước: {e}")
         # ---- DOWNLOAD ----
         self.store.update(job.id, status="DOWNLOADING", error=None)
         try:

@@ -90,6 +90,30 @@ class DriveSource(SourceAdapter):
         _TEXT_CACHE[ck] = buf.getvalue().decode("utf-8-sig", "replace")
         return _TEXT_CACHE[ck]
 
+    def info(self, ref: str) -> dict:
+        try:
+            m = self.svc.files().get(fileId=ref, supportsAllDrives=True,
+                                     fields="id,name,size,mimeType,trashed,capabilities(canDownload),imageMediaMetadata(width,height)").execute()
+        except Exception as e:
+            return {"exists": False, "error": f"Không truy cập được file Drive ({ref}): {e}"}
+        out = {"exists": not m.get("trashed"), "readable": m.get("capabilities", {}).get("canDownload", True),
+               "size": int(m.get("size", 0)), "mime": m.get("mimeType"), "name": m.get("name")}
+        if m.get("trashed"):
+            out["error"] = "File đã bị chuyển vào thùng rác trên Drive"
+        im = m.get("imageMediaMetadata") or {}
+        if im.get("width"):
+            out["width"], out["height"] = im["width"], im["height"]
+        return out
+
+    def read_bytes(self, ref: str, max_bytes: int = 3 * 1024 * 1024) -> bytes:
+        from googleapiclient.http import MediaIoBaseDownload
+        buf = io.BytesIO()
+        dl = MediaIoBaseDownload(buf, self.svc.files().get_media(fileId=ref, supportsAllDrives=True))
+        done = False
+        while not done and buf.tell() < max_bytes:
+            _, done = dl.next_chunk(num_retries=3)
+        return buf.getvalue()[:max_bytes]
+
     def materialize(self, ref: str, name: str, progress=None) -> Path:
         dest = self.cache / f"{ref}_{name}"
         if not dest.exists() or dest.stat().st_size == 0:

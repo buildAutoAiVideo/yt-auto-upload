@@ -235,6 +235,25 @@ Video **không được tick** thì không vào hàng đợi. Lần quét sau ch
     | `UPLOAD_UNKNOWN` | **Đã có trên kênh…** (dán link hoặc ID video) hoặc **Chưa upload → chờ lại** |
 - Tick nhiều dòng để **Retry** hoặc **Bỏ qua** hàng loạt.
 
+### 5.5b. Kiểm tra trước khi upload
+- **Hàng đợi → nút Kiểm tra**: kiểm tra các dòng đang tick. Nếu không tick dòng nào, tool kiểm tra mọi job *Chờ / Lỗi / Cần đối soát*. Cột **Kiểm tra** hiện ✅ / ⚠️ / ❌. Rê chuột vào biểu tượng để xem lý do.
+- **Bấm vào một job → tab Kiểm tra** (mở sẵn khi vào job): ảnh **xem trước thumbnail**, tiêu đề cuối cùng, và danh sách kiểm tra:
+
+| Nhóm | Kiểm tra gì |
+|---|---|
+| Kênh | Kênh còn trong cấu hình, đang bật hay tắt, cách upload |
+| Đăng nhập | Studio: đã `ytauto login` (có profile), hoặc trình duyệt CDP đang mở. API: có token. Thiếu Studio channel ID thì cảnh báo |
+| Video | File còn tồn tại; đọc/tải được (Drive for desktop chưa offline, file trong thùng rác Drive); không rỗng; đúng định dạng video |
+| Thumbnail | Có file; định dạng JPG/PNG/GIF/BMP; **≤ 2MB**; kích thước px; tỉ lệ 16:9; rộng ≥ 640px |
+| Tiêu đề | Không trống, ≤ 100 ký tự, không có `<` `>` |
+| Mô tả | ≤ 5000 byte (tiếng Việt có dấu tốn 2–3 byte/ký tự), không có `<` `>` |
+| Tags | Tổng ≤ 500 ký tự |
+| Giờ đăng | Còn bao lâu nữa; cảnh báo nếu đã quá giờ (sẽ bị dời sang ngày hôm sau) |
+| Khai báo | Dùng AI, Dành cho trẻ em |
+
+- Nút **Copy kết quả** và nút copy cạnh dòng lỗi giúp bạn gửi nhanh thông tin khi cần hỗ trợ.
+- **Lúc upload, Runner tự chạy bước kiểm tra này trước.** Job có ❌ sẽ **không được upload**, chuyển sang *Lỗi* kèm lý do "Kiểm tra trước: …". Mục ⚠️ chỉ ghi vào log, video vẫn được upload. Sửa xong lỗi thì bấm **Retry**.
+
 ### 5.6. Nhật ký
 Log thời gian thực của mọi tác vụ. Log đầy đủ nằm ở `logs\ytauto.log`. Ảnh lỗi của Studio nằm ở `logs\studio\`.
 
