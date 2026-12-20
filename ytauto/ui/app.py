@@ -15,7 +15,7 @@ from .controller import Controller
 
 CTL: Controller  # gán trong run()
 NAV = [("dashboard", "Tổng quan", "/"), ("queue_music", "Hàng đợi", "/queue"), ("tv", "Kênh", "/channels"),
-       ("travel_explore", "Quét nguồn", "/scan"), ("terminal", "Nhật ký", "/logs")]
+       ("playlist_add_check", "Quét nguồn", "/scan"), ("terminal", "Nhật ký", "/logs")]
 
 # ------------------------------------------------------------------ helpers
 def tz():
@@ -54,7 +54,7 @@ def frame(active: str):
         task_chip = ui.chip("", icon="sync").props("color=primary text-color=white").classes("pulse")
         quota_lbl = ui.label().classes("muted text-sm max-md:hidden")
         auto = ui.switch("Tự động", value=CTL.auto, on_change=lambda e: CTL.set_auto(e.value)).props("color=primary")
-        ui.button("Quét", icon="travel_explore", on_click=lambda: run_task("Quét tất cả kênh", CTL.do_scan)).props("flat no-caps")
+        ui.button("Chọn video", icon="playlist_add_check", on_click=lambda: ui.navigate.to("/scan")).props("flat no-caps")
         ui.button("Upload", icon="cloud_upload", on_click=lambda: run_task("Upload hàng đợi", CTL.do_run)).props("unelevated no-caps")
         ui.button("Sync", icon="verified", on_click=lambda: run_task("Đối soát & xác minh", CTL.do_sync)).props("flat no-caps")
         stop_btn = ui.button(icon="stop_circle", on_click=CTL.stop).props("flat round color=negative").tooltip("Dừng sau video hiện tại")
@@ -423,12 +423,12 @@ def channels():
                         ui.badge(c.uploader, color="indigo-5").props("outline")
                         ui.badge(c.layout, color="cyan-7").props("outline")
                         ui.badge(c.source.type, color="purple-5").props("outline")
-                        ui.badge(f"{','.join(c.schedule.slots)} · {c.daily_limit}/ngày", color="grey-7").props("outline")
+                        ui.badge(f"tối đa {c.daily_limit}/ngày", color="grey-7").props("outline")
                     ui.label(sample).classes("preview-box text-sm w-full")
                     with ui.row().classes("w-full justify-between items-center"):
                         ui.label(f"Tập tiếp theo: {n}").classes("muted text-sm")
                         with ui.row().classes("gap-1"):
-                            ui.button(icon="travel_explore", on_click=lambda c=c: ui.navigate.to(f"/scan?channel={c.name}")).props("flat round").tooltip("Quét")
+                            ui.button(icon="playlist_add_check", on_click=lambda c=c: ui.navigate.to(f"/scan?channel={c.name}")).props("flat round").tooltip("Chọn video & đặt lịch")
                             ui.button(icon="edit", on_click=lambda c=c: channel_editor(c, render)).props("flat round").tooltip("Sửa")
     render()
 
@@ -440,7 +440,7 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
     with ui.dialog() as dlg, ui.card().classes("card w-[980px] max-w-[96vw] p-6 gap-3"):
         ui.label("Thêm kênh" if is_new else f"Sửa kênh · {ch.name}").classes("text-xl font-bold")
         with ui.tabs().props("align=left no-caps").classes("w-full") as tabs:
-            tg = ui.tab("Chung"); tt = ui.tab("Tiêu đề"); ts = ui.tab("Nguồn & ánh xạ"); tl = ui.tab("Lịch")
+            tg = ui.tab("Chung"); tt = ui.tab("Tiêu đề"); ts = ui.tab("Nguồn & ánh xạ")
         with ui.tab_panels(tabs, value=tt if not is_new else tg).classes("w-full bg-transparent"):
             with ui.tab_panel(tg).classes("p-0 gap-3"):
                 with ui.grid(columns=2).classes("w-full gap-3"):
@@ -455,6 +455,8 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                     cat = ui.input("Category ID", value=d["category_id"]).props("outlined")
                     tags = ui.input("Tags (phẩy)", value=", ".join(d["tags"])).props("outlined")
                     playlist = ui.input("Playlist ID (API)", value=d["playlist_id"] or "").props("outlined")
+                    lim = ui.number("Upload tối đa / ngày", value=d["daily_limit"], min=1, format="%d").props("outlined")
+                ui.label("Giờ đăng được đặt cho từng video ở màn Quét nguồn.").classes("muted text-xs")
                 kids = ui.switch("Nội dung dành cho trẻ em (made for kids)", value=d["made_for_kids"])
             with ui.tab_panel(tt).classes("p-0 gap-3"):
                 with ui.row().classes("w-full gap-3"):
@@ -492,12 +494,6 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                     bfile = ui.input("File metadata", value=d["batch"]["metadata_file"]).props("outlined dense")
                     breq = ui.switch("Bắt buộc publish_at", value=d["batch"]["require_publish_at"])
                     bkid = ui.switch("Bắt buộc made_for_kids", value=d["batch"]["require_made_for_kids"])
-            with ui.tab_panel(tl).classes("p-0 gap-3"):
-                with ui.row().classes("w-full gap-3"):
-                    start = ui.input("Bắt đầu từ", value=d["schedule"]["start"]).props("outlined type=date")
-                    slots = ui.input("Khung giờ (phẩy)", value=", ".join(d["schedule"]["slots"])).props("outlined")
-                    per = ui.number("Video/ngày (lịch)", value=d["schedule"]["per_day"], min=1, format="%d").props("outlined")
-                    lim = ui.number("Upload tối đa/ngày", value=d["daily_limit"], min=1, format="%d").props("outlined")
 
         def save():
             try:
@@ -510,7 +506,7 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
                            "thumb_max_mb": d["batch"]["thumb_max_mb"]},
                     title_template=tpl.value, description_template=desc_tpl.value, part_label=part.value,
                     next_episode=int(nxt.value or 1),
-                    schedule={"start": start.value, "slots": slots.value, "per_day": int(per.value or 1)},
+                    schedule=d["schedule"],
                     made_for_kids=kids.value, category_id=cat.value, tags=[t.strip() for t in tags.value.split(",") if t.strip()],
                     playlist_id=playlist.value.strip() or None, daily_limit=int(lim.value or 1), enabled=ch.enabled)
             except Exception as e:
@@ -526,86 +522,182 @@ def channel_editor(ch: ChannelCfg | None, on_saved):
             ui.button("Lưu", icon="save", on_click=save).props("unelevated no-caps")
     dlg.open()
 
-# ================================================================== QUÉT
+# ================================================================== QUÉT (chọn video + đặt giờ)
 @ui.page("/scan")
 def scan_page(channel: str = ""):
     frame("/scan")
     cfg = CTL.cfg()
+    state = {"cands": [], "rows": {}, "ch": None}
     with ui.column().classes("w-full max-w-7xl mx-auto p-6 gap-4"):
-        page_title("Quét nguồn", "Xem trước file và tiêu đề cuối cùng trước khi đưa vào hàng đợi")
+        page_title("Quét nguồn", "Tick chọn video cần đăng, đặt ngày giờ cho từng video rồi đưa vào hàng đợi")
         with card():
             with ui.row().classes("w-full items-center gap-3"):
                 sel = ui.select({k: f"{c.channel_name} ({k})" for k, c in cfg.channels.items()},
-                                value=channel or next(iter(cfg.channels), None), label="Kênh").props("outlined dense").classes("w-80")
-                lim = ui.number("Số thư mục xem trước", value=5, min=1, max=100, format="%d").props("outlined dense").classes("w-48")
-                ui.button("Xem trước", icon="visibility", on_click=lambda: do_preview()).props("flat no-caps")
-                ui.button("Quét vào hàng đợi", icon="playlist_add", on_click=lambda: run_task(f"Quét {sel.value}",
-                          lambda: CTL.do_scan(sel.value))).props("unelevated no-caps")
-        out = ui.column().classes("w-full gap-3")
+                                value=channel or next(iter(cfg.channels), None), label="Kênh",
+                                on_change=lambda: load()).props("outlined dense").classes("w-80")
+                ui.button("Quét lại", icon="refresh", on_click=lambda: load()).props("flat no-caps")
+                hide_q = ui.switch("Ẩn video đã trong hàng đợi", value=True, on_change=lambda: render())
+                ui.space()
+                count_lbl = ui.label().classes("muted")
+        with card().classes("gap-2"):
+            ui.label("Xếp lịch nhanh cho các video đã chọn").classes("font-semibold")
+            with ui.row().classes("w-full items-end gap-3"):
+                tomorrow = (datetime.now(tz()) + timedelta(days=1)).strftime("%Y-%m-%d")
+                q_date = ui.input("Từ ngày", value=tomorrow).props("outlined dense type=date").classes("w-44")
+                q_times = ui.input("Khung giờ (phẩy)", value="19:00").props("outlined dense").classes("w-48") \
+                    .tooltip("Ví dụ: 19:00 hoặc 12:00, 19:00")
+                q_every = ui.number("Cách nhau (ngày)", value=1, min=1, format="%d").props("outlined dense").classes("w-36")
+                ui.button("Áp dụng", icon="event_repeat", on_click=lambda: quick_fill()).props("unelevated no-caps")
+                ui.label("Video được xếp theo thứ tự thư mục; mỗi ngày dùng các khung giờ đã nhập.").classes("muted text-xs")
+        with card().classes("gap-0 p-0"):
+            with ui.row().classes("w-full items-center gap-3 px-4 py-3").style("border-bottom:1px solid rgba(128,128,128,.15)"):
+                master = ui.checkbox(on_change=lambda e: select_all(e.value))
+                ui.label("Video").classes("stat-label muted flex-1")
+                ui.label("Ngày đăng").classes("stat-label muted w-40")
+                ui.label("Giờ").classes("stat-label muted w-36")
+            body = ui.column().classes("w-full gap-0")
+        with ui.row().classes("w-full justify-end gap-3 sticky bottom-0 py-3"):
+            add_btn = ui.button("Đưa video đã chọn vào hàng đợi", icon="playlist_add",
+                                on_click=lambda: submit()).props("unelevated no-caps size=lg")
 
-    async def do_preview():
-        from nicegui import run as nrun
-        from ..scanner import preview
-        out.clear()
-        with out:
-            sp = ui.spinner(size="lg")
-        try:
-            c = CTL.cfg(); ch = c.channel(sel.value)
-            res = await nrun.io_bound(preview, c, ch, int(lim.value or 5))
-        except Exception as e:
-            out.clear()
-            with out:
-                ui.label(f"Lỗi: {e}").classes("text-red-7")
-            return
-        out.clear()
-        with out:
-            if not res:
-                ui.label("Không thấy thư mục nào").classes("muted")
-            if ch.layout == "batch":
-                for b in res:
-                    with card():
-                        with ui.row().classes("items-center gap-2"):
-                            ui.icon("inventory_2").classes("text-primary")
-                            ui.label(f"{b.name}").classes("font-semibold")
-                            ui.badge(f"{len(b.items)} video", color="grey-7").props("outline")
-                        for e in b.errors:
-                            ui.label(f"✖ {e}").classes("text-red-7 text-sm")
-                        for it in b.items:
-                            with ui.row().classes("w-full items-start gap-3 no-wrap py-1"):
-                                ui.icon("check_circle" if not it.errors else "cancel").classes(
-                                    "text-green-6" if not it.errors else "text-red-6")
-                                with ui.column().classes("gap-0 flex-1"):
-                                    ui.label(it.title or it.file).classes("font-medium")
-                                    ui.label(f"{it.file} · thumb: {it.thumb.name if it.thumb else '—'} · "
-                                             f"{it.publish_at.astimezone(tz()).strftime('%d/%m %H:%M') if it.publish_at else '—'}").classes("muted text-xs")
-                                    for e in it.errors:
-                                        ui.label(e).classes("text-red-7 text-xs")
-                                    for w in it.warnings:
-                                        ui.label(w).classes("text-amber-8 text-xs")
+    def chcfg():
+        return CTL.cfg().channel(sel.value)
+
+    def selected_rows():
+        return [r for r in state["rows"].values() if r["cb"] and r["cb"].value]
+
+    def update_titles():
+        """Số tập dự kiến theo thứ tự các video được chọn."""
+        from ..scanner import render_title, _uses_n
+        ch = chcfg(); st = CTL.store()
+        n0 = st.peek_episode(ch.name, ch.next_episode)
+        i = 0
+        for r in sorted(state["rows"].values(), key=lambda r: r["c"].order):
+            c = r["c"]
+            if c.queued:
+                continue
+            if r["cb"] and r["cb"].value:
+                ep = c.meta.get("episode") if str(c.meta.get("episode", "")).isdigit() else (n0 + i if _uses_n(ch.title_template) else None)
+                if not str(c.meta.get("episode", "")).isdigit() and _uses_n(ch.title_template):
+                    i += 1
+                t = render_title(ch, c, ep, CTL.cfg().settings.timezone)
+                r["title"].text = f"{t}  ({len(t)}/100)"
+                r["title"].classes(replace="font-medium" + (" text-red-7" if len(t) > 100 else ""))
             else:
-                from ..sources import make_source
-                src, stq = make_source(CTL.cfg(), ch), CTL.store()
-                for col, title in res:
-                    queued = stq.by_key(src.key_for(col.video, col.folder)) if col.video else None
-                    with card().classes("gap-2"):
-                        with ui.row().classes("items-center gap-2 w-full no-wrap"):
-                            ui.icon("folder").classes("text-amber-7")
-                            ui.label(col.folder.name).classes("font-semibold flex-1 truncate")
-                            if queued:
-                                ui.badge(f"đã trong hàng đợi #{queued.id} · {theme.STATUS_LABEL.get(queued.status)}", color="teal-6")
-                                title = queued.title
-                            for m in col.missing:
-                                ui.badge(f"thiếu {m}", color="red-6")
-                        ui.label(f"{title}   ({len(title)}/100)").classes("preview-box text-sm w-full")
-                        with ui.grid(columns=2).classes("gap-x-6 text-sm"):
-                            for k, v in [("Video", col.video.name if col.video else "✖ không thấy"),
-                                         ("Thumbnail", col.thumb.name if col.thumb else "—"),
-                                         (f"Tiêu đề gốc ({col.title_source})", col.title),
-                                         ("Mô tả", (col.description[:120] + "…") if len(col.description) > 120 else (col.description or "—")),
-                                         ("Meta", ", ".join(col.meta) or "—")]:
-                                ui.label(k).classes("muted"); ui.label(v).classes("break-all")
-    if channel:
-        ui.timer(0.1, do_preview, once=True)
+                r["title"].text = c.raw_title
+                r["title"].classes(replace="font-medium muted")
+        n = len(selected_rows())
+        count_lbl.text = f"Đã chọn {n} / {sum(1 for r in state['rows'].values() if r['c'].selectable)} video"
+        add_btn.text = f"Đưa {n} video vào hàng đợi"
+        add_btn.set_enabled(n > 0)
+
+    def select_all(v):
+        for r in state["rows"].values():
+            if r["cb"] and r["row"].visible:
+                r["cb"].value = v
+        update_titles()
+
+    def quick_fill():
+        rows = sorted(selected_rows(), key=lambda r: r["c"].order)
+        if not rows:
+            ui.notify("Chưa chọn video nào", type="warning"); return
+        try:
+            times = sorted(t.strip() for t in q_times.value.split(",") if t.strip())
+            [datetime.strptime(t, "%H:%M") for t in times]
+            d0 = datetime.strptime(q_date.value, "%Y-%m-%d").date()
+        except Exception:
+            ui.notify("Ngày hoặc khung giờ không hợp lệ (HH:MM)", type="negative"); return
+        every = max(1, int(q_every.value or 1))
+        for i, r in enumerate(rows):
+            day = d0 + timedelta(days=(i // len(times)) * every)
+            r["date"].value = day.isoformat(); r["time"].value = times[i % len(times)]
+        ui.notify(f"Đã xếp lịch cho {len(rows)} video", type="positive")
+
+    def render():
+        body.clear(); state["rows"] = {}
+        z = tz()
+        default_day = (datetime.now(z) + timedelta(days=1)).strftime("%Y-%m-%d")
+        with body:
+            if not state["cands"]:
+                ui.label("Không thấy video nào trong thư mục nguồn").classes("muted p-6")
+            for c in state["cands"]:
+                if c.queued and hide_q.value:
+                    continue
+                with ui.row().classes("w-full items-start gap-3 px-4 py-3 no-wrap").style(
+                        "border-bottom:1px solid rgba(128,128,128,.12)") as row:
+                    cb = ui.checkbox(value=False, on_change=lambda: update_titles()) if c.selectable else None
+                    if not cb:
+                        ui.icon("check_circle" if c.queued else "block").classes(
+                            ("text-teal-6" if c.queued else "text-red-6") + " mt-1")
+                    with ui.column().classes("gap-0 flex-1 min-w-0"):
+                        title = ui.label(c.raw_title).classes("font-medium muted")
+                        meta = f"{(c.batch + ' / ') if c.batch else ''}{c.folder}"
+                        meta += f" · 🎬 {c.video.name}" if c.video else ""
+                        meta += f" · 🖼 {c.thumb.name}" if c.thumb else " · 🖼 —"
+                        ui.label(meta).classes("muted text-xs truncate w-full")
+                        if c.queued:
+                            ui.badge(f"Đã trong hàng đợi #{c.queued.id} · {theme.STATUS_LABEL.get(c.queued.status)} · "
+                                     f"{fmt_dt(c.queued.publish_at)}", color="teal-6").classes("mt-1")
+                            title.text = c.queued.title
+                        for e in c.errors:
+                            ui.label(e).classes("text-red-7 text-xs")
+                        for w in c.warnings:
+                            ui.label(w).classes("text-amber-8 text-xs")
+                    pub = c.publish_at.astimezone(z) if c.publish_at else None
+                    d_in = ui.input(value=pub.strftime("%Y-%m-%d") if pub else default_day).props("outlined dense type=date").classes("w-40")
+                    t_in = ui.input(value=pub.strftime("%H:%M") if pub else "19:00").props("outlined dense type=time").classes("w-36")
+                    if not c.selectable:
+                        d_in.set_enabled(False); t_in.set_enabled(False)
+                        if c.queued:
+                            q = datetime.fromisoformat(c.queued.publish_at).astimezone(z)
+                            d_in.value, t_in.value = q.strftime("%Y-%m-%d"), q.strftime("%H:%M")
+                state["rows"][c.key] = {"c": c, "cb": cb, "date": d_in, "time": t_in, "title": title, "row": row}
+        master.value = False
+        update_titles()
+
+    async def load():
+        from nicegui import run as nrun
+        from ..scanner import collect_candidates
+        body.clear()
+        with body:
+            with ui.row().classes("p-6 items-center gap-3"):
+                ui.spinner(size="lg"); ui.label("Đang đọc thư mục nguồn…").classes("muted")
+        try:
+            c = CTL.cfg()
+            state["cands"] = await nrun.io_bound(collect_candidates, c, CTL.store(), c.channel(sel.value))
+        except Exception as e:
+            body.clear()
+            with body:
+                ui.label(f"Lỗi: {e}").classes("text-red-7 p-6")
+            return
+        render()
+
+    def submit():
+        from ..scanner import enqueue
+        z = tz(); lead = CTL.cfg().settings.run.min_lead_minutes
+        picks, bad = [], []
+        for r in selected_rows():
+            try:
+                dt = datetime.fromisoformat(f"{r['date'].value}T{r['time'].value}").replace(tzinfo=z)
+            except Exception:
+                bad.append(f"{r['c'].folder}: ngày/giờ không hợp lệ"); continue
+            if dt < datetime.now(z) + timedelta(minutes=lead):
+                bad.append(f"{r['c'].folder}: giờ đăng phải sau hiện tại ít nhất {lead} phút"); continue
+            picks.append((r["c"], dt))
+        if bad:
+            ui.notify("\n".join(bad[:5]) + (f"\n… và {len(bad) - 5} lỗi khác" if len(bad) > 5 else ""),
+                      type="negative", multi_line=True, timeout=8000); return
+        times = [p[1] for p in picks]
+        if len(set(times)) < len(times):
+            ui.notify("Lưu ý: có video trùng giờ đăng", type="warning")
+        ch = chcfg()
+        ids = enqueue(CTL.cfg(), CTL.store(), ch, picks)
+        CTL.log(f"➕ {ch.name}: thêm {len(ids)} video vào hàng đợi (chọn tay)")
+        ui.notify(f"Đã thêm {len(ids)} video vào hàng đợi", type="positive")
+        ui.timer(0.1, load, once=True)
+
+    if sel.value:
+        ui.timer(0.1, load, once=True)
 
 # ================================================================== NHẬT KÝ
 @ui.page("/logs")

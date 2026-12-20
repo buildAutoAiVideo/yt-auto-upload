@@ -153,8 +153,8 @@ Tùy chọn của `ytauto ui`: `--port 8080`, `--no-browser`. UI chỉ mở trê
 | Thành phần | Chức năng |
 |---|---|
 | **Quota API** | Số unit API đã dùng hôm nay |
-| **Tự động** | Bật: quét mỗi `scan_every_min` phút, upload và sync mỗi `run_every_min` phút. Chỉ chạy khi UI đang mở |
-| **Quét** | Quét tất cả kênh đang bật, đưa video mới vào hàng đợi |
+| **Tự động** | Bật: upload + sync các job trong hàng đợi mỗi `run_every_min` phút. **Không tự quét**, vì video được chọn tay ở màn Quét nguồn. Chỉ chạy khi UI đang mở |
+| **Chọn video** | Mở màn Quét nguồn |
 | **Upload** | Upload các job đang chờ |
 | **Sync** | Đối soát `UPLOAD_UNKNOWN` và xác minh lịch (`SCHEDULED` / `PUBLISHED`) |
 | ⏹ | Dừng sau khi xong video đang upload. Chỉ hiện khi có tác vụ đang chạy |
@@ -169,24 +169,42 @@ Mỗi lúc chỉ chạy một tác vụ. Chip màu tím hiện tên tác vụ đ
 - **Sắp phát hành** và **Hoạt động gần đây**.
 
 ### 5.3. Kênh
-- Mỗi kênh là một thẻ, gồm: uploader, layout, nguồn, lịch, **tiêu đề mẫu**, số tập tiếp theo, và công tắc bật/tắt kênh.
-- Nút ✏️ mở hộp thoại sửa kênh với 4 tab:
+- Mỗi kênh là một thẻ, gồm: uploader, layout, nguồn, giới hạn upload/ngày, **tiêu đề mẫu**, số tập tiếp theo, và công tắc bật/tắt kênh.
+- Nút ✏️ mở hộp thoại sửa kênh với 3 tab:
+  - **Chung:**
+    - mã kênh, tên kênh, cách upload, cấu trúc nguồn;
+    - Studio channel ID, category, tags, playlist;
+    - **Upload tối đa/ngày**, made for kids.
   - **Tiêu đề:**
-    - Sửa mẫu tiêu đề, nhãn `{part}`, số tập tiếp theo `{n}`.
-    - Có các chip mẫu nhanh.
-    - Nhập *Tiêu đề thử* để **xem trước** kết quả cuối cùng, kèm số ký tự. Chữ chuyển đỏ khi chạm 100.
-    - Sửa mẫu mô tả.
-  - **Chung:** mã kênh, tên kênh, cách upload, cấu trúc nguồn, Studio channel ID, category, tags, playlist, made for kids.
-  - **Nguồn & ánh xạ:** thư mục hoặc link Drive, luật lấy file (`thư_mục/mẫu1|mẫu2`), tùy chọn batch.
-  - **Lịch:** ngày bắt đầu, khung giờ, số video/ngày, giới hạn upload/ngày.
-- Bấm **Lưu** để ghi vào `config\channels\<ma_kenh>.yaml`. Bản cũ được giữ ở `.yaml.bak`, nhưng **chú thích trong file YAML sẽ mất**.
-- Mẫu mới chỉ áp dụng cho video **quét sau khi lưu**. Video đã nằm trong hàng đợi thì sửa ở màn Hàng đợi.
+    - mẫu tiêu đề, nhãn `{part}`, số tập tiếp theo `{n}`, các chip mẫu nhanh;
+    - nhập *Tiêu đề thử* để **xem trước** kết quả cuối cùng (≤ 100 ký tự);
+    - mẫu mô tả.
+  - **Nguồn & ánh xạ:**
+    - thư mục local hoặc link Drive (dán link Drive thì ô Nguồn tự chuyển sang *Google Drive API*);
+    - luật lấy file;
+    - tùy chọn batch.
+- **Kênh không có cấu hình lịch.** Giờ đăng được đặt riêng cho từng video ở màn Quét nguồn.
+- Bấm **Lưu** để ghi vào `config\channels\<ma_kenh>.yaml`. Bản cũ được giữ ở `.yaml.bak`, nhưng chú thích trong file YAML sẽ mất.
 
-### 5.4. Quét nguồn
-1. Chọn kênh và số thư mục muốn xem, bấm **Xem trước**. Màn hình hiện:
-   - layout **folder**: video, thumbnail, tiêu đề gốc (lấy từ file nào), **tiêu đề cuối cùng**, mô tả, meta, và badge *"đã trong hàng đợi"* nếu video đã được quét;
-   - layout **batch**: từng video ✔/✘ kèm lỗi validate cụ thể.
-2. Bấm **Quét vào hàng đợi**.
+### 5.4. Quét nguồn: chọn video và đặt giờ đăng
+1. **Chọn kênh.** Tool đọc toàn bộ thư mục nguồn và liệt kê các video:
+   - ☐ **chọn được**: video hợp lệ, chưa có trong hàng đợi;
+   - ✅ **đã trong hàng đợi**: kèm số job, trạng thái và giờ đăng. Bật hoặc tắt công tắc *Ẩn video đã trong hàng đợi* để ẩn hay hiện nhóm này;
+   - ⛔ **không dùng được**: thiếu video, hoặc batch sai dữ liệu. Lý do hiện ngay dưới tên video.
+2. **Tick chọn** các video muốn đăng. Ô tick ở dòng tiêu đề bảng dùng để chọn hoặc bỏ chọn tất cả.
+   - Video được chọn hiện ngay **tiêu đề cuối cùng** kèm **số tập dự kiến**. Số tập cấp theo thứ tự thư mục, chỉ tính các video được chọn.
+3. **Đặt giờ đăng**, chọn một trong hai cách:
+   - **Từng video:** sửa ô *Ngày đăng* và *Giờ* trên từng dòng;
+   - **Xếp lịch nhanh:** nhập *Từ ngày*, *Khung giờ* (ví dụ `19:00` hoặc `12:00, 19:00`) và *Cách nhau (ngày)*, rồi bấm **Áp dụng**. Tool điền giờ cho các video đã chọn theo thứ tự thư mục. Sau đó vẫn sửa tay từng dòng được.
+   - Nếu `project.json` hoặc `metadata.json` có sẵn `publishAt` / `publish_at`, giờ đó được điền sẵn.
+4. Bấm **Đưa N video vào hàng đợi**.
+   - Giờ đăng phải sau thời điểm hiện tại ít nhất `min_lead_minutes` phút (mặc định 30).
+   - Có video trùng giờ đăng thì tool cảnh báo nhưng vẫn cho thêm.
+5. Sang **Hàng đợi** kiểm tra, rồi bấm **Upload**.
+
+Video **không được tick** thì không vào hàng đợi. Lần quét sau chúng vẫn hiện ra để bạn chọn.
+
+> Dòng lệnh `ytauto scan` / `daemon` vẫn dùng khối `schedule` trong file YAML của kênh (nếu có) để tự xếp giờ và đưa **tất cả** video mới vào hàng đợi. Khi đã chọn video bằng giao diện thì không nên dùng `ytauto scan` hay daemon.
 
 ### 5.5. Hàng đợi
 - Lọc theo **trạng thái** và **kênh**, tìm theo tiêu đề, sắp xếp theo giờ phát hành.
@@ -226,16 +244,17 @@ ytauto ui | daemon | install-browser | init
 
 ## 7. Quy trình hằng ngày
 **Lần đầu với một kênh:**
-1. Mở **Quét nguồn**, bấm *Xem trước* và kiểm tra tiêu đề.
-2. Bấm *Quét vào hàng đợi*.
+1. Mở **Quét nguồn**, tick 1 video, đặt giờ đăng, kiểm tra tiêu đề cuối cùng.
+2. Bấm *Đưa vào hàng đợi*.
 3. Mở **Hàng đợi** và kiểm tra.
 4. Chạy thử `ytauto run -m 1` trên kênh phụ.
 5. Bấm **Sync**, rồi xem *Lịch sử* của job.
 
 **Hằng ngày:**
 1. Đưa video mới vào thư mục kênh trên Drive hoặc máy.
-2. Để chế độ **Tự động** (hoặc daemon) chạy, hoặc tự bấm **Quét → Upload → Sync**.
-3. Mở **Tổng quan** và xử lý các job ở thẻ **Cần xử lý**.
+2. Vào **Quét nguồn**, tick các video cần đăng, xếp giờ, rồi đưa vào hàng đợi.
+3. Bật **Tự động** (upload + sync theo chu kỳ), hoặc tự bấm **Upload → Sync**.
+4. Mở **Tổng quan** và xử lý các job ở thẻ **Cần xử lý**.
 
 ## 8. Trạng thái và chống đăng trùng
 ```

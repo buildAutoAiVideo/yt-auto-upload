@@ -51,6 +51,91 @@ def preview(cfg: Config, ch: ChannelCfg, limit: int = 3):
         out.append((c, build_title(ch.title_template, ctx)))
     return out
 
+# ------------------------------------------------------------------ ứng viên (dùng cho UI chọn video)
+@dataclass
+class Candidate:
+    order: int
+    key: str
+    folder: str
+    batch: str | None
+    video: object | None
+    thumb: object | None
+    raw_title: str
+    description: str
+    meta: dict
+    publish_at: datetime | None = None          # từ project.json / metadata.json (nếu có)
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    queued: object | None = None                 # Job nếu đã có trong hàng đợi
+    title_source: str = ""
+
+    @property
+    def selectable(self) -> bool:
+        return self.video is not None and not self.errors and self.queued is None
+
+def collect_candidates(cfg: Config, store: Store, ch: ChannelCfg) -> list[Candidate]:
+    """Quét nguồn nhưng KHÔNG ghi DB: trả về danh sách video để người dùng chọn."""
+    tz, lead = cfg.settings.timezone, cfg.settings.run.min_lead_minutes
+    src = make_source(cfg, ch)
+    folders = sorted((e for e in src.list(src.root()) if e.is_dir), key=lambda e: _natural(e.name))
+    out: list[Candidate] = []
+    if ch.layout == "batch":
+        for f in folders:
+            b = read_batch(src, f, ch, lead)
+            if b is None:
+                continue
+            if b.errors:
+                out.append(Candidate(len(out), f"batch-error:{f.name}", b.name, b.name, None, None, b.name, "", {},
+                                     errors=b.errors)); continue
+            for it in b.items:
+                key = src.key_for(it.video, f) if it.video and not it.errors else f"invalid:{b.name}/{it.file}"
+                out.append(Candidate(len(out), key, it.file, b.name, it.video, it.thumb, it.title, it.description,
+                                     it.meta, it.publish_at, list(it.errors), list(it.warnings),
+                                     store.by_key(key) if it.video else None, "metadata.json"))
+    else:
+        for f in folders:
+            c = collect(src, f, ch.mapping)
+            if not c.video:
+                out.append(Candidate(len(out), f"novideo:{f.name}", f.name, None, None, c.thumb, c.title, c.description,
+                                     c.meta, errors=[f"Không thấy video theo luật '{ch.mapping.video}'"],
+                                     title_source=c.title_source)); continue
+            key = src.key_for(c.video, f)
+            pub = None
+            if c.meta.get("publishAt"):
+                try: pub = parse_publish_at(c.meta["publishAt"], tz)
+                except Exception: pass
+            warns = [f"thiếu {m}" for m in c.missing]
+            if c.thumb and c.thumb.size > 2 * 1024 * 1024:
+                warns.append("thumbnail > 2MB, YouTube sẽ từ chối")
+            out.append(Candidate(len(out), key, f.name, None, c.video, c.thumb, c.title, c.description, c.meta, pub,
+                                 [], warns, store.by_key(key), c.title_source))
+    return out
+
+def render_title(ch: ChannelCfg, c: Candidate, n, tz: str) -> str:
+    return build_title(ch.title_template, make_ctx(ch, title=c.raw_title, folder=c.batch or c.folder,
+                                                   description=c.description, meta=c.meta, n=n, tz=tz))
+
+def enqueue(cfg: Config, store: Store, ch: ChannelCfg, picks: list[tuple[Candidate, datetime]]) -> list[int]:
+    """Đưa các video ĐƯỢC CHỌN vào hàng đợi với giờ đăng do người dùng đặt. Số tập cấp theo thứ tự thư mục."""
+    tz = cfg.settings.timezone
+    ids = []
+    with store.tx():
+        for c, pub in sorted(picks, key=lambda x: x[0].order):
+            if not c.selectable or store.has_key(c.key):
+                continue
+            n = _episode(store, ch, c.meta)
+            ctx = make_ctx(ch, title=c.raw_title, folder=c.batch or c.folder, description=c.description, meta=c.meta, n=n, tz=tz)
+            jid = store.insert_job(
+                channel=ch.name, source_key=c.key, folder=c.batch or c.folder, batch=c.batch,
+                video_ref=c.video.ref, video_name=c.video.name,
+                thumb_ref=c.thumb.ref if c.thumb else None, thumb_name=c.thumb.name if c.thumb else None,
+                raw_title=c.raw_title, title=build_title(ch.title_template, ctx),
+                description=build_description(ch.description_template, ctx), episode=n,
+                publish_at=pub.astimezone(UTC).isoformat(), meta_json=json.dumps(c.meta, ensure_ascii=False))
+            store.add_history(jid, "SCAN", "SUCCESS", f"Chọn tay · đăng {pub.isoformat()}")
+            ids.append(jid)
+    return ids
+
 # ------------------------------------------------------------------ scan
 def scan_channel(cfg: Config, store: Store, ch: ChannelCfg, log=print) -> ScanResult:
     src = make_source(cfg, ch)

@@ -101,13 +101,12 @@ class Controller:
             self._auto_thread.start()
 
     def _auto_loop(self):
-        next_scan = next_run = 0.0
+        next_run = 0.0
         while self.auto:
             rc = self.cfg().settings.run
             now = time.time()
-            if not self.busy and now >= next_scan:
-                self.start("Quét tự động", self.do_scan); next_scan = now + rc.scan_every_min * 60
-            elif not self.busy and now >= next_run:
+            # Không tự quét: video được chọn và đặt giờ thủ công ở màn Quét nguồn
+            if not self.busy and now >= next_run:
                 self.start("Upload tự động", lambda: f"{self.do_run()} · {self.do_sync()}")
                 next_run = now + rc.run_every_min * 60
             time.sleep(5)
