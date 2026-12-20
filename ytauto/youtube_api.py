@@ -30,8 +30,9 @@ def recent_uploads(svc, limit: int = 50) -> list[dict[str, Any]]:
     """Video mới upload của kênh qua playlist 'uploads' (khoảng 2 unit). Không dùng search.list (100 unit)."""
     ch = svc.channels().list(part="contentDetails", mine=True).execute()["items"][0]
     pl = ch["contentDetails"]["relatedPlaylists"]["uploads"]
-    r = svc.playlistItems().list(part="snippet", playlistId=pl, maxResults=min(limit, 50)).execute()
+    r = svc.playlistItems().list(part="snippet,status", playlistId=pl, maxResults=min(limit, 50)).execute()
     return [{"id": it["snippet"]["resourceId"]["videoId"], "title": it["snippet"]["title"],
+             "privacy": (it.get("status") or {}).get("privacyStatus"),
              "at": datetime.fromisoformat(it["snippet"]["publishedAt"].replace("Z", "+00:00"))}
             for it in r.get("items", [])]
 
@@ -111,7 +112,14 @@ def diagnose(svc, video_id: str | None) -> list[tuple[str, str, str]]:
                     found = u
         except Exception:
             pass
-        if found:
+        if found and found["title"] in ("Deleted video", "Video đã bị xóa"):
+            out.append(("error", "Video", f"YouTube đã GỠ video (trong playlist uploads chỉ còn '{found['title']}'). "
+                        "Thường do vi phạm chính sách / bản quyền / spam. Xem chuông thông báo trong Studio, mục "
+                        "Vi phạm nguyên tắc / Bản quyền và Gmail của kênh"))
+        elif found:
+            out.append(("info", "Trong playlist uploads", f"Tiêu đề: \"{found['title']}\" · privacy: {found.get('privacy') or '—'} · "
+                        f"thêm lúc {found['at'].strftime('%d/%m %H:%M')} UTC"))
+            out.append(("info", "Mở trực tiếp", f"https://studio.youtube.com/video/{video_id}/edit (đang ở đúng kênh)"))
             out.append(("error", "Video", "Có trong danh sách uploads của kênh nhưng token KHÔNG đọc/sửa được video. "
                         "Thường do project Google Cloud CHƯA QUA AUDIT YouTube API: video bị khóa Private, không hẹn giờ được, "
                         "đặt thumbnail bị 'forbidden'. Xử lý: chuyển kênh sang uploader Studio, hoặc nộp form "
